@@ -1,0 +1,134 @@
+using UnityEngine;
+
+namespace GravitySmuggler
+{
+    /// <summary>
+    /// 托盤跟著雙手中點，液面用彈簧阻尼模擬晃動。
+    /// 代償越嚴重，液體額外抖動越大；晃動超過上限就觸發警報。
+    /// </summary>
+    public class TrayLiquid : MonoBehaviour
+    {
+        public PostureMonitor posture;
+        public Transform liquidSurface;
+        public Renderer liquidRenderer;
+
+        [Header("沒追蹤到手把時，托盤放在頭前方這個位置")]
+        public Vector3 headFallbackOffset = new Vector3(0f, -0.45f, 0.4f);
+
+        [Header("液體物理")]
+        public float springStiffness = 60f;
+        public float damping = 5f;
+        [Tooltip("托盤加速度造成的晃動")]
+        public float accelerationGain = 6f;
+        [Tooltip("托盤傾斜被放大多少倍反映在液面")]
+        public float tiltGain = 1.4f;
+        [Tooltip("代償造成的劇烈抖動強度")]
+        public float compensationShake = 900f;
+        [Tooltip("液面角度到這裡 = 晃動 100%")]
+        public float maxSloshAngle = 22f;
+        [Tooltip("晃動超過 100% 持續多久觸發警報")]
+        public float spillTime = 0.35f;
+
+        public float SloshLevel { get; private set; }
+
+        Vector2 angle, velocity;
+        Vector3 lastPos, lastVel;
+        float overTimer;
+        Color calm = new Color(0.2f, 0.9f, 0.5f, 0.85f);
+        Color danger = new Color(1f, 0.15f, 0.1f, 0.9f);
+        MaterialPropertyBlock mpb;
+
+        void Start()
+        {
+            lastPos = transform.position;
+            mpb = new MaterialPropertyBlock();
+        }
+
+        public void ResetLiquid()
+        {
+            angle = velocity = Vector2.zero;
+            lastVel = Vector3.zero;
+            lastPos = transform.position;
+            overTimer = 0f;
+        }
+
+        void LateUpdate()
+        {
+            if (posture == null) return;
+            float dt = Mathf.Max(Time.deltaTime, 1e-4f);
+            PlaceTray();
+
+            // 托盤加速度（世界座標轉托盤局部）
+            Vector3 vel = (transform.position - lastPos) / dt;
+            Vector3 acc = Vector3.ClampMagnitude((vel - lastVel) / dt, 30f);
+            lastPos = transform.position; lastVel = vel;
+            Vector3 localAcc = transform.InverseTransformDirection(acc);
+
+            // 托盤本身的傾斜
+            Vector3 up = transform.up;
+            float tiltX = Vector3.SignedAngle(Vector3.up, Vector3.ProjectOnPlane(up, transform.right), transform.right);
+            float tiltZ = Vector3.SignedAngle(Vector3.up, Vector3.ProjectOnPlane(up, transform.forward), transform.forward);
+
+            Vector2 target = new Vector2(tiltX, tiltZ) * tiltGain
+                           + new Vector2(localAcc.z, -localAcc.x) * accelerationGain;
+
+            float comp = posture.CompensationLevel;
+            Vector2 shake = Random.insideUnitCircle * compensationShake * comp * comp;
+
+            Vector2 force = -springStiffness * (angle - target) - damping * velocity + shake;
+            velocity += force * dt;
+            angle += velocity * dt;
+            angle = Vector2.ClampMagnitude(angle, maxSloshAngle * 1.6f);
+
+            if (liquidSurface != null)
+                liquidSurface.localRotation = Quaternion.Euler(angle.x, 0f, angle.y);
+
+            SloshLevel = angle.magnitude / maxSloshAngle;
+
+            if (liquidRenderer != null)
+            {
+                liquidRenderer.GetPropertyBlock(mpb);
+                Color c = Color.Lerp(calm, danger, Mathf.Clamp01(SloshLevel));
+                mpb.SetColor("_BaseColor", c);
+                mpb.SetColor("_Color", c);
+                liquidRenderer.SetPropertyBlock(mpb);
+            }
+
+            if (SloshLevel >= 1f) overTimer += dt; else overTimer = 0f;
+            if (overTimer >= spillTime && GameManager.Instance != null)
+            {
+                overTimer = 0f;
+                GameManager.Instance.TriggerAlarm("液體晃動過大（" + PostureMonitor.Label(posture.Dominant) + "）");
+            }
+        }
+
+        void PlaceTray()
+        {
+            var p = posture;
+            if (p.HandsTracked && p.leftHand != null && p.rightHand != null)
+            {
+                Vector3 l = p.leftHand.position, r = p.rightHand.position;
+                Vector3 mid = (l + r) * 0.5f;
+                Vector3 across = r - l;
+                Vector3 fwd = p.BodyForward();
+                // 左右手高度差 = 托盤側傾
+                Vector3 side = Vector3.ProjectOnPlane(across, fwd);
+                if (side.sqrMagnitude < 1e-4f) side = Vector3.Cross(Vector3.up, fwd);
+                Vector3 up = Vector3.Cross(fwd, side.normalized);
+                // 雙手平均俯仰 = 托盤前後傾
+                float pitch = (Mathf.DeltaAngle(0f, p.leftHand.eulerAngles.x) + Mathf.DeltaAngle(0f, p.rightHand.eulerAngles.x)) * 0.5f;
+                Quaternion rot = Quaternion.LookRotation(fwd, up) * Quaternion.Euler(Mathf.Clamp(pitch, -35f, 35f) * 0.5f, 0f, 0f);
+                transform.SetPositionAndRotation(mid + fwd * 0.08f, rot);
+            }
+            else if (p.head != null)
+            {
+                Vector3 fwd = Vector3.ProjectOnPlane(p.head.forward, Vector3.up).normalized;
+                if (fwd.sqrMagnitude < 0.01f) fwd = Vector3.forward;
+                Vector3 right = Vector3.Cross(Vector3.up, fwd);
+                Vector3 pos = p.head.position + fwd * headFallbackOffset.z + Vector3.up * headFallbackOffset.y + right * headFallbackOffset.x;
+                float roll = Mathf.DeltaAngle(0f, p.head.eulerAngles.z);
+                transform.SetPositionAndRotation(pos, Quaternion.LookRotation(fwd, Vector3.up) * Quaternion.Euler(0f, 0f, roll));
+            }
+        }
+    }
+}
