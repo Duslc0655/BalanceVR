@@ -115,9 +115,10 @@ namespace GravitySmuggler
 
         void Update()
         {
+            // 校正前也更新，讓托盤一開始就放在手上，不會在校正那一刻從頭前方瞬移到手上而晃動
+            HandsTracked = HandsValid();
             if (!IsCalibrated || head == null) { CompensationLevel = 0f; Dominant = Compensation.None; return; }
 
-            HandsTracked = HandsValid();
             float shrug = 0f, hike = 0f, lean = 0f, bend = 0f;
 
             float roll = Mathf.Abs(Mathf.DeltaAngle(0f, head.eulerAngles.z));

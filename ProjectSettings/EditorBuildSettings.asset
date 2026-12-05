@@ -6,6 +6,9 @@ EditorBuildSettings:
   serializedVersion: 2
   m_Scenes:
   - enabled: 1
+    path: Assets/GravitySmuggler/Scenes/GravitySmuggler_Whitebox.unity
+    guid: 68c5482dfb1e9d64f939e71fcb3ebe7b
+  - enabled: 1
     path: Assets/Scenes/SampleScene.unity
     guid: 13f6f87036926f94ab0417ca1b31725c
   - enabled: 0

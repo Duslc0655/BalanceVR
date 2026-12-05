@@ -44,25 +44,40 @@ namespace GravitySmuggler
             mpb = new MaterialPropertyBlock();
         }
 
+        [Tooltip("一幀超過這個秒數視為卡頓：不計加速度，避免誤觸警報")]
+        public float hitchDeltaTime = 0.1f;
+        const float PhysicsStep = 1f / 120f;
+        int settleFrames;
+
         public void ResetLiquid()
         {
+            // 先把托盤放到現在的手上（重生／傳送後位置已改變），再記錄基準，避免下一幀算出巨大加速度
+            if (posture != null) PlaceTray();
             angle = velocity = Vector2.zero;
             lastVel = Vector3.zero;
             lastPos = transform.position;
             overTimer = 0f;
+            settleFrames = 3;
         }
 
         void LateUpdate()
         {
             if (posture == null) return;
-            float dt = Mathf.Max(Time.deltaTime, 1e-4f);
+            float rawDt = Mathf.Max(Time.deltaTime, 1e-4f);
             PlaceTray();
 
-            // 托盤加速度（世界座標轉托盤局部）
-            Vector3 vel = (transform.position - lastPos) / dt;
-            Vector3 acc = Vector3.ClampMagnitude((vel - lastVel) / dt, 30f);
+            // 托盤加速度（世界座標轉托盤局部）。卡頓或剛重設時不計，瞬移不該算成晃動
+            Vector3 vel = (transform.position - lastPos) / rawDt;
+            Vector3 acc = Vector3.ClampMagnitude((vel - lastVel) / rawDt, 30f);
+            if (settleFrames > 0 || rawDt > hitchDeltaTime)
+            {
+                if (settleFrames > 0) settleFrames--;
+                vel = Vector3.zero;
+                acc = Vector3.zero;
+            }
             lastPos = transform.position; lastVel = vel;
             Vector3 localAcc = transform.InverseTransformDirection(acc);
+            float dt = Mathf.Min(rawDt, hitchDeltaTime);
 
             // 托盤本身的傾斜
             Vector3 up = transform.up;
@@ -75,9 +90,15 @@ namespace GravitySmuggler
             float comp = posture.CompensationLevel;
             Vector2 shake = Random.insideUnitCircle * compensationShake * comp * comp;
 
-            Vector2 force = -springStiffness * (angle - target) - damping * velocity + shake;
-            velocity += force * dt;
-            angle += velocity * dt;
+            // 固定小步長積分：幀率低或掉幀時彈簧也不會發散
+            int steps = Mathf.Max(1, Mathf.CeilToInt(dt / PhysicsStep));
+            float h = dt / steps;
+            for (int i = 0; i < steps; i++)
+            {
+                Vector2 force = -springStiffness * (angle - target) - damping * velocity + shake;
+                velocity += force * h;
+                angle += velocity * h;
+            }
             angle = Vector2.ClampMagnitude(angle, maxSloshAngle * 1.6f);
 
             if (liquidSurface != null)
@@ -87,6 +108,7 @@ namespace GravitySmuggler
 
             if (liquidRenderer != null)
             {
+                if (mpb == null) mpb = new MaterialPropertyBlock();
                 liquidRenderer.GetPropertyBlock(mpb);
                 Color c = Color.Lerp(calm, danger, Mathf.Clamp01(SloshLevel));
                 mpb.SetColor("_BaseColor", c);
