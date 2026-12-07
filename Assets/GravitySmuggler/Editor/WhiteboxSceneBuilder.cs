@@ -142,7 +142,12 @@ namespace GravitySmuggler.EditorTools
             var cam = xrOrigin != null && xrOrigin.Camera != null ? xrOrigin.Camera.transform : rig.GetComponentInChildren<Camera>().transform;
 
             var simPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(SimulatorPrefab);
-            if (simPrefab != null) PrefabUtility.InstantiatePrefab(simPrefab);
+            if (simPrefab != null)
+            {
+                // 預設關閉：GameManager 在沒偵測到頭顯時才打開，否則模擬器會把真的頭顯移除
+                var sim = (GameObject)PrefabUtility.InstantiatePrefab(simPrefab);
+                sim.SetActive(false);
+            }
             else Debug.LogWarning("[重力走私客] 找不到 XR Interaction Simulator，沒戴頭顯時無法用鍵鼠測試。");
 
             var player = new GameObject("GravitySmuggler_Player").transform;

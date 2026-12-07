@@ -10,7 +10,6 @@ namespace GravitySmuggler
     /// 關卡流程：校正 → 潛行 → 警報（回到檢查點）→ 抵達終點。
     /// 也記錄每種代償出現的秒數，方便治療師看進步。
     /// </summary>
-    [DefaultExecutionOrder(-500)] // 比 XR 模擬器先 Awake，才能在它接管裝置前停用它
     public class GameManager : MonoBehaviour
     {
         public enum State { WaitingCalibration, Running, Alarm, Finished }
@@ -69,7 +68,6 @@ namespace GravitySmuggler
 
             if (forceFloorOrigin && origin != null)
                 origin.RequestedTrackingOriginMode = XROrigin.TrackingOriginMode.Floor;
-            DisableSimulatorIfHeadset();
         }
 
         void OnEnable() { calibrateAction.Enable(); restartAction.Enable(); }
@@ -85,22 +83,30 @@ namespace GravitySmuggler
         }
 
         bool simulatorChecked;
+        float simulatorWait;
+        [Tooltip("進入 Play 後最多等幾秒確認有沒有頭顯，沒有才啟用 XR 模擬器")]
+        public float headsetDetectTimeout = 1.5f;
 
         /// <summary>
-        /// 戴頭顯（Quest Link）時關掉場景裡的 XR 模擬器，不然它會蓋掉真的頭顯和手把姿勢。
+        /// XR 模擬器在場景裡預設是關的，這裡決定要不要打開：
+        /// 有頭顯（Quest Link）就保持關閉，不然它一啟動就會把真的頭顯從 Input System 移除，畫面不跟頭轉、高度掉到地上。
+        /// 編輯器按 Play 時 OpenXR 要幾幀才會啟動，所以等到偵測到頭顯、或逾時都沒有頭顯，才決定。
         /// 用型別名稱比對，不直接依賴 XRI 模擬器的 API。
         /// </summary>
         void DisableSimulatorIfHeadset()
         {
-            if (simulatorChecked || !PostureMonitor.HeadsetActive) return;
+            if (simulatorChecked) return;
+            bool headset = PostureMonitor.HeadsetActive;
+            simulatorWait += Time.unscaledDeltaTime;
+            if (!headset && simulatorWait < headsetDetectTimeout) return;
             simulatorChecked = true;
-            foreach (var mb in FindObjectsByType<MonoBehaviour>(FindObjectsSortMode.None))
+            foreach (var mb in FindObjectsByType<MonoBehaviour>(FindObjectsInactive.Include, FindObjectsSortMode.None))
             {
                 string n = mb.GetType().Name;
                 if (n == "XRInteractionSimulator" || n == "XRDeviceSimulator")
                 {
-                    mb.gameObject.SetActive(false);
-                    Debug.Log("[重力走私客] 偵測到頭顯，已停用 " + n);
+                    if (mb.gameObject.activeSelf != !headset) mb.gameObject.SetActive(!headset);
+                    Debug.Log("[重力走私客] " + (headset ? "偵測到頭顯，不啟用 " : "沒偵測到頭顯，啟用 ") + n);
                 }
             }
         }

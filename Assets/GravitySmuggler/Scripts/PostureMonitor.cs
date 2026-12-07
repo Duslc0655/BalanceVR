@@ -109,8 +109,20 @@ namespace GravitySmuggler
         Vector3 ToWorld(Vector3 p) => space != null ? space.TransformPoint(p) : p;
         Quaternion ToWorld(Quaternion q) => space != null ? space.rotation * q : q;
 
-        /// <summary>有實體頭顯（Quest Link／Quest 本機）在跑。</summary>
-        public static bool HeadsetActive => XRSettings.isDeviceActive;
+        /// <summary>
+        /// 有實體頭顯（Quest Link／Quest 本機）在跑。OpenXR 載入成功就算：
+        /// 編輯器按 Play 時 isDeviceActive 要等頭顯戴上、畫面送出後才會變 true，可能晚好幾秒。
+        /// 沒接頭顯時 OpenXR 會初始化失敗，activeLoader 是 null。
+        /// </summary>
+        public static bool HeadsetActive
+        {
+            get
+            {
+                if (XRSettings.isDeviceActive) return true;
+                var gs = UnityEngine.XR.Management.XRGeneralSettings.Instance;
+                return gs != null && gs.Manager != null && gs.Manager.activeLoader != null;
+            }
+        }
 
         /// <summary>
         /// 讀 Input System 的追蹤狀態。實體頭顯和 XR 模擬器的手把都是 XRController，都有 isTracked。

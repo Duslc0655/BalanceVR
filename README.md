@@ -30,7 +30,7 @@ Unity 選單 **重力走私客 > 建立白模測試場景**，會產生 `Assets/
 1. 電腦裝 **Meta Horizon Link**（舊名 Oculus App），在 設定 > 一般 把 **OpenXR Runtime** 設為 Meta Horizon Link。
 2. 頭顯開啟開發者模式，用 USB-C 線（或 Air Link）連上電腦，在頭顯裡進入 Link。
 3. Unity：**Edit > Project Settings > XR Plug-in Management**，Windows 分頁勾 **OpenXR**；OpenXR 底下的 Interaction Profiles 要有 **Oculus Touch Controller Profile** 和 **Meta Quest Touch Plus Controller Profile**（3S 手把，已幫你開好）。
-4. 開 `GravitySmuggler_Whitebox` 場景按 Play，畫面會直接進頭顯。偵測到頭顯時場景裡的 XR 模擬器會自動停用。
+4. 先戴上頭顯並進入 Link，再開 `GravitySmuggler_Whitebox` 場景按 Play，畫面會直接進頭顯。場景裡的 XR 模擬器預設是關的，只有沒偵測到頭顯（OpenXR 沒啟動）時才會自動打開；如果它被打開，會蓋掉真的頭顯，畫面不跟頭轉、視角掉到地上。
 5. 站直、雙手平端手把在胸前，HUD 會提示還差什麼（手把沒追蹤到、兩手不等高、頭沒擺正）；姿勢正確後不動 3 秒自動校正，或按 A 強制校正。
 6. 左搖桿移動、右搖桿轉向。晃動接近警報時手把會震動提醒。
 
