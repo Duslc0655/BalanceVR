@@ -29,6 +29,16 @@ namespace GravitySmuggler
             }
         }
 
+        string SourceLabel()
+        {
+            switch (posture.TrackingSource)
+            {
+                case PostureMonitor.Source.Headset: return "頭顯：已連線" + (posture.HandsLive ? "　手把：已追蹤" : "　手把：未追蹤");
+                case PostureMonitor.Source.Simulator: return "鍵鼠模擬模式（沒偵測到頭顯）";
+                default: return "沒偵測到頭顯或模擬器";
+            }
+        }
+
         void LateUpdate()
         {
             var gm = GameManager.Instance;
@@ -40,12 +50,19 @@ namespace GravitySmuggler
                 case GameManager.State.WaitingCalibration:
                     sb.AppendLine("<b>重力走私客</b>");
                     sb.AppendLine("站直、雙手平端托盤（手把在胸前）");
-                    sb.AppendLine("保持不動 " + Mathf.CeilToInt((1f - gm.CalibrationProgress) * gm.autoCalibrateHold) + " 秒，或按 A / Enter 校正");
+                    if (!string.IsNullOrEmpty(gm.CalibrationHint))
+                        sb.AppendLine("<color=#ffd040>" + gm.CalibrationHint + "</color>");
+                    else
+                        sb.AppendLine("保持不動 " + Mathf.CeilToInt((1f - gm.CalibrationProgress) * gm.autoCalibrateHold) + " 秒，或按 A / Enter 校正");
+                    sb.AppendLine(SourceLabel());
                     break;
                 case GameManager.State.Running:
                     sb.AppendLine("警報 " + gm.AlarmCount + "   時間 " + gm.RunTime.ToString("F0") + "s   正確姿勢 " + (gm.CleanRatio * 100f).ToString("F0") + "%");
                     sb.AppendLine(posture.CompensationLevel > 0f ? "!! " + PostureMonitor.Label(posture.Dominant) + "！液體在晃" : "姿勢穩定");
                     if (!posture.HandsTracked) sb.AppendLine("（沒偵測到手把，只用頭部判斷）");
+                    else if (!posture.HandsLive) sb.AppendLine("（手把暫時追蹤不到，請保持在頭顯視野內）");
+                    if (posture.TrackingSource != PostureMonitor.Source.Headset)
+                        sb.AppendLine(posture.SimulatingKey ? "<color=#ffd040>鍵盤模擬代償中</color>" : "F1 聳肩  F2 單側  F3 側彎  F4 前彎（按住模擬）");
                     break;
                 case GameManager.State.Alarm:
                     sb.AppendLine("<color=#ff4040><b>警報！</b></color>");
