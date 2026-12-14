@@ -31,17 +31,27 @@ namespace GravitySmuggler.EditorTools
         public static void BuildMenu()
         {
             if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
-            Build();
+            Build(new LevelSpec { scenePath = ScenePath, whiteboxLasers = true });
             EditorUtility.DisplayDialog("重力走私客", "白模測試場景已建立：\n" + ScenePath + "\n\n按 Play 即可用 XR 模擬器測試，或戴頭顯測試。", "好");
         }
 
         public static void BuildFromCommandLine()
         {
-            Build();
+            Build(new LevelSpec { scenePath = ScenePath, whiteboxLasers = true });
             AssetDatabase.SaveAssets();
         }
 
-        static void Build()
+        /// <summary>要建哪一種場景：fbxPath 為空 = 白模走廊；否則用 Blender 匯出的 FBX 當環境，起點／檢查點／終點讀 Marker_*。</summary>
+        public class LevelSpec
+        {
+            public string scenePath;
+            public string fbxPath;
+            public bool whiteboxLasers;      // 第一關沿用白模的六段雷射（尺寸與博物館走廊一致）
+            public int buildIndex = 0;
+            public float corridorWidth = CorridorWidth;
+        }
+
+        public static void Build(LevelSpec spec)
         {
             Directory.CreateDirectory(Root + "/Scenes");
             Directory.CreateDirectory(MatDir);
@@ -63,6 +73,16 @@ namespace GravitySmuggler.EditorTools
             sun.transform.rotation = Quaternion.Euler(55f, -30f, 0f);
 
             float half = CorridorWidth * 0.5f;
+            GameObject level = null;
+            if (spec.fbxPath != null)
+            {
+                level = LevelSceneBuilder.InstantiateLevel(spec.fbxPath, env);
+                if (level == null) return;
+                sun.shadows = LightShadows.None;   // 關卡有天花板，陰影會讓走廊全黑
+                RenderSettings.ambientLight = new Color(0.45f, 0.45f, 0.48f);
+            }
+            else
+            {
             Box("Floor", env, new Vector3(0f, -0.05f, CorridorLength * 0.5f - 2f), new Vector3(CorridorWidth + 0.4f, 0.1f, CorridorLength + 4f), matFloor, true);
             Box("Wall_L", env, new Vector3(-half - 0.1f, CorridorHeight * 0.5f, CorridorLength * 0.5f - 2f), new Vector3(0.2f, CorridorHeight, CorridorLength + 4f), matWall, true);
             Box("Wall_R", env, new Vector3(half + 0.1f, CorridorHeight * 0.5f, CorridorLength * 0.5f - 2f), new Vector3(0.2f, CorridorHeight, CorridorLength + 4f), matWall, true);
@@ -73,12 +93,18 @@ namespace GravitySmuggler.EditorTools
                 Box("CeilingBeam", env, new Vector3(0f, CorridorHeight, z), new Vector3(CorridorWidth + 0.4f, 0.15f, 0.25f), matTrim, false);
             // 地板導引線
             Box("FloorLine", env, new Vector3(0f, 0.002f, CorridorLength * 0.5f), new Vector3(0.05f, 0.004f, CorridorLength), matTrim, false);
+            }
 
             var ambient = sun;
 
             // ---------- 區域 ----------
             var zones = new GameObject("Zones").transform;
-            var startPoint = new GameObject("StartPoint").transform;
+            Transform startPoint;
+            if (level != null)
+                startPoint = LevelSceneBuilder.BuildZonesFromMarkers(level.transform, zones, spec.corridorWidth, matStart, matCheckpoint, matGoal);
+            else
+            {
+            startPoint = new GameObject("StartPoint").transform;
             startPoint.SetParent(zones);
             startPoint.position = new Vector3(0f, 0f, 0.5f);
             Pad("StartPad", zones, new Vector3(0f, 0.005f, 0.5f), new Vector3(2f, 0.01f, 2f), matStart);
@@ -93,9 +119,13 @@ namespace GravitySmuggler.EditorTools
             Pad("GoalPad", zones, new Vector3(0f, 0.005f, 28.5f), new Vector3(CorridorWidth, 0.01f, 3f), matGoal);
             MakeZone("Zone_Goal", zones, new Vector3(0f, 1.2f, 28.5f), new Vector3(CorridorWidth, 2.4f, 3f), Zone.Kind.Goal, null);
             Box("GoalPedestal", zones, new Vector3(0f, 0.5f, 29.6f), new Vector3(0.8f, 1f, 0.6f), matGoal, true);
+            }
+            if (startPoint == null) { Debug.LogError("[重力走私客] 關卡沒有 Marker_Start：" + spec.fbxPath); return; }
 
             // ---------- 雷射 ----------
             var lasers = new GameObject("Lasers").transform;
+            if (spec.whiteboxLasers)
+            {
             // 1. 窄門：中間留 1.1 公尺，端穩托盤直直走過去
             for (float x = 0.55f; x <= half; x += 0.25f)
             {
@@ -119,17 +149,22 @@ namespace GravitySmuggler.EditorTools
             // 6. 上下移動的橫向雷射：等它到最高或最低再過
             var lift = HLaser(lasers, "S6_Lift", 24.8f, 0.6f);
             lift.motion = Laser.Motion.Slide; lift.slideAxis = Vector3.up; lift.slideDistance = 0.85f; lift.speed = 0.18f;
+            }
 
             // ---------- 警報燈 ----------
             var alarmRoot = new GameObject("AlarmLights").transform;
             var alarmLights = new List<Light>();
-            for (float z = 3f; z <= CorridorLength; z += 6f)
+            var alarmPositions = new List<Vector3>();
+            if (level != null) alarmPositions = LevelSceneBuilder.AlarmPositions(level.transform);
+            else for (float z = 3f; z <= CorridorLength; z += 6f) alarmPositions.Add(new Vector3(0f, CorridorHeight - 0.3f, z));
+            foreach (var pos in alarmPositions)
             {
                 var l = new GameObject("AlarmLight").AddComponent<Light>();
                 l.type = LightType.Point; l.color = new Color(1f, 0.1f, 0.05f); l.range = 9f; l.intensity = 0f; l.enabled = false;
+                l.shadows = LightShadows.None;
                 l.transform.SetParent(alarmRoot);
-                l.transform.position = new Vector3(0f, CorridorHeight - 0.3f, z);
-                Box("AlarmBeacon", alarmRoot, l.transform.position + Vector3.up * 0.2f, new Vector3(0.25f, 0.12f, 0.25f), matLaser, false);
+                l.transform.position = pos;
+                if (level == null) Box("AlarmBeacon", alarmRoot, l.transform.position + Vector3.up * 0.2f, new Vector3(0.25f, 0.12f, 0.25f), matLaser, false);
                 alarmLights.Add(l);
             }
 
@@ -137,12 +172,17 @@ namespace GravitySmuggler.EditorTools
             var originPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(XROriginPrefab);
             if (originPrefab == null) { Debug.LogError("[重力走私客] 找不到 XR Origin 預製物：" + XROriginPrefab); return; }
             var rig = (GameObject)PrefabUtility.InstantiatePrefab(originPrefab);
-            rig.transform.SetPositionAndRotation(new Vector3(0f, 0f, 0.5f), Quaternion.identity);
+            rig.transform.SetPositionAndRotation(startPoint.position, startPoint.rotation);
             var xrOrigin = rig.GetComponent<XROrigin>();
             var cam = xrOrigin != null && xrOrigin.Camera != null ? xrOrigin.Camera.transform : rig.GetComponentInChildren<Camera>().transform;
 
             var simPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(SimulatorPrefab);
-            if (simPrefab != null) PrefabUtility.InstantiatePrefab(simPrefab);
+            if (simPrefab != null)
+            {
+                // 預設關閉：GameManager 在沒偵測到頭顯時才打開，否則模擬器會把真的頭顯移除
+                var sim = (GameObject)PrefabUtility.InstantiatePrefab(simPrefab);
+                sim.SetActive(false);
+            }
             else Debug.LogWarning("[重力走私客] 找不到 XR Interaction Simulator，沒戴頭顯時無法用鍵鼠測試。");
 
             var player = new GameObject("GravitySmuggler_Player").transform;
@@ -167,6 +207,7 @@ namespace GravitySmuggler.EditorTools
 
             // 托盤
             var tray = BuildTray(player);
+            tray.transform.SetPositionAndRotation(startPoint.TransformPoint(new Vector3(0f, 1.1f, 0.4f)), startPoint.rotation);
             var trayLiquid = tray.GetComponent<TrayLiquid>();
             trayLiquid.posture = posture;
 
@@ -182,9 +223,10 @@ namespace GravitySmuggler.EditorTools
             gm.alarmLights = alarmLights;
             gm.ambientLight = ambient;
 
-            EditorSceneManager.SaveScene(scene, ScenePath);
-            AddToBuildSettings(ScenePath);
-            Debug.Log("[重力走私客] 白模測試場景已建立：" + ScenePath);
+            Directory.CreateDirectory(Path.GetDirectoryName(spec.scenePath));
+            EditorSceneManager.SaveScene(scene, spec.scenePath);
+            AddToBuildSettings(spec.scenePath, spec.buildIndex);
+            Debug.Log("[重力走私客] 場景已建立：" + spec.scenePath);
         }
 
         // ---------- 托盤與 HUD ----------
@@ -355,11 +397,11 @@ namespace GravitySmuggler.EditorTools
             return m;
         }
 
-        static void AddToBuildSettings(string path)
+        static void AddToBuildSettings(string path, int index)
         {
             var list = new List<EditorBuildSettingsScene>(EditorBuildSettings.scenes);
             list.RemoveAll(s => s.path == path);
-            list.Insert(0, new EditorBuildSettingsScene(path, true));
+            list.Insert(Mathf.Clamp(index, 0, list.Count), new EditorBuildSettingsScene(path, true));
             EditorBuildSettings.scenes = list.ToArray();
         }
     }

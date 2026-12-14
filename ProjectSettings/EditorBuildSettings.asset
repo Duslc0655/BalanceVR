@@ -6,6 +6,15 @@ EditorBuildSettings:
   serializedVersion: 2
   m_Scenes:
   - enabled: 1
+    path: Assets/GravitySmuggler/Scenes/Level1_Museum.unity
+    guid: c381e8d5d6e6d2241b37c78e2ed1de65
+  - enabled: 1
+    path: Assets/GravitySmuggler/Scenes/Level2_Palace.unity
+    guid: 5090e503689dd3b48931437ef3d83c62
+  - enabled: 1
+    path: Assets/GravitySmuggler/Scenes/Level3_Lab.unity
+    guid: ec131ac15d6e65b49ade6f54df68ca47
+  - enabled: 1
     path: Assets/GravitySmuggler/Scenes/GravitySmuggler_Whitebox.unity
     guid: 68c5482dfb1e9d64f939e71fcb3ebe7b
   - enabled: 1
