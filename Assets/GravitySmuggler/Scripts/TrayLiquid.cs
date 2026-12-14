@@ -29,11 +29,15 @@ namespace GravitySmuggler
         [Tooltip("晃動超過 100% 持續多久觸發警報")]
         public float spillTime = 0.35f;
 
+        [Header("手把震動")]
+        [Tooltip("晃動超過這個比例開始震動提醒，越接近警報震越強")]
+        [Range(0f, 1f)] public float hapticWarnLevel = 0.6f;
+
         public float SloshLevel { get; private set; }
 
         Vector2 angle, velocity;
         Vector3 lastPos, lastVel;
-        float overTimer;
+        float overTimer, hapticTimer;
         Color calm = new Color(0.2f, 0.9f, 0.5f, 0.85f);
         Color danger = new Color(1f, 0.15f, 0.1f, 0.9f);
         MaterialPropertyBlock mpb;
@@ -116,6 +120,19 @@ namespace GravitySmuggler
                 liquidRenderer.SetPropertyBlock(mpb);
             }
 
+            var gm = GameManager.Instance;
+            if (gm != null && gm.CurrentState == GameManager.State.Running && SloshLevel > hapticWarnLevel)
+            {
+                hapticTimer -= dt;
+                if (hapticTimer <= 0f)
+                {
+                    float t = Mathf.InverseLerp(hapticWarnLevel, 1f, SloshLevel);
+                    Haptics.Pulse(Mathf.Lerp(0.1f, 0.7f, t), 0.06f);
+                    hapticTimer = 0.12f;
+                }
+            }
+            else hapticTimer = 0f;
+
             if (SloshLevel >= 1f) overTimer += dt; else overTimer = 0f;
             if (overTimer >= spillTime && GameManager.Instance != null)
             {
@@ -129,7 +146,8 @@ namespace GravitySmuggler
             var p = posture;
             if (p.HandsTracked && p.leftHand != null && p.rightHand != null)
             {
-                Vector3 l = p.leftHand.position, r = p.rightHand.position;
+                // 用 PostureMonitor 整理過的手把姿勢：手把短暫失去追蹤時沿用最後姿勢，托盤不會亂跳
+                Vector3 l = p.LeftPos, r = p.RightPos;
                 Vector3 mid = (l + r) * 0.5f;
                 Vector3 across = r - l;
                 Vector3 fwd = p.BodyForward();
@@ -138,7 +156,8 @@ namespace GravitySmuggler
                 if (side.sqrMagnitude < 1e-4f) side = Vector3.Cross(Vector3.up, fwd);
                 Vector3 up = Vector3.Cross(fwd, side.normalized);
                 // 雙手平均俯仰 = 托盤前後傾
-                float pitch = (Mathf.DeltaAngle(0f, p.leftHand.eulerAngles.x) + Mathf.DeltaAngle(0f, p.rightHand.eulerAngles.x)) * 0.5f;
+                // 減掉校正時的握把角度：每個人自然握手把的角度不同，站好時托盤要是水平的
+                float pitch = Mathf.DeltaAngle(p.BaseHandPitch, p.HandPitch());
                 Quaternion rot = Quaternion.LookRotation(fwd, up) * Quaternion.Euler(Mathf.Clamp(pitch, -35f, 35f) * 0.5f, 0f, 0f);
                 transform.SetPositionAndRotation(mid + fwd * 0.08f, rot);
             }

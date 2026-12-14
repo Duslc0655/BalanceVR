@@ -29,6 +29,8 @@ namespace GravitySmuggler
         [Header("校正")]
         [Tooltip("站在起點保持姿勢不動幾秒自動校正（0 = 只用按鈕）")]
         public float autoCalibrateHold = 3f;
+        [Tooltip("強制用地板當追蹤原點（雷射高度依頭離地高度擺放，Quest Link 預設可能是眼睛高度）")]
+        public bool forceFloorOrigin = true;
 
         public State CurrentState { get; private set; } = State.WaitingCalibration;
         public int AlarmCount { get; private set; }
@@ -36,11 +38,13 @@ namespace GravitySmuggler
         public string LastAlarmReason { get; private set; } = "";
         public float CleanRatio => RunTime > 0f ? 1f - Mathf.Clamp01(compTime / RunTime) : 1f;
         public float CalibrationProgress => autoCalibrateHold > 0f ? Mathf.Clamp01(stillTimer / autoCalibrateHold) : 0f;
+        /// <summary>還不能自動校正的原因（空字串 = 姿勢 OK，正在倒數）。</summary>
+        public string CalibrationHint { get; private set; } = "";
         public readonly Dictionary<PostureMonitor.Compensation, float> CompSeconds = new Dictionary<PostureMonitor.Compensation, float>();
 
         Transform respawn;
         float alarmTimer, graceTimer, compTime, stillTimer;
-        Vector3 lastHeadPos;
+        Vector3 lastHeadPos, lastMid;
         AudioSource audioSource;
         AudioClip alarmClip, okClip;
         InputAction calibrateAction, restartAction;
@@ -61,6 +65,9 @@ namespace GravitySmuggler
             restartAction = new InputAction("Restart", InputActionType.Button);
             restartAction.AddBinding("<XRController>{RightHand}/secondaryButton");
             restartAction.AddBinding("<Keyboard>/backspace");
+
+            if (forceFloorOrigin && origin != null)
+                origin.RequestedTrackingOriginMode = XROrigin.TrackingOriginMode.Floor;
         }
 
         void OnEnable() { calibrateAction.Enable(); restartAction.Enable(); }
@@ -75,8 +82,38 @@ namespace GravitySmuggler
                 CompSeconds[c] = 0f;
         }
 
+        bool simulatorChecked;
+        float simulatorWait;
+        [Tooltip("進入 Play 後最多等幾秒確認有沒有頭顯，沒有才啟用 XR 模擬器")]
+        public float headsetDetectTimeout = 1.5f;
+
+        /// <summary>
+        /// XR 模擬器在場景裡預設是關的，這裡決定要不要打開：
+        /// 有頭顯（Quest Link）就保持關閉，不然它一啟動就會把真的頭顯從 Input System 移除，畫面不跟頭轉、高度掉到地上。
+        /// 編輯器按 Play 時 OpenXR 要幾幀才會啟動，所以等到偵測到頭顯、或逾時都沒有頭顯，才決定。
+        /// 用型別名稱比對，不直接依賴 XRI 模擬器的 API。
+        /// </summary>
+        void DisableSimulatorIfHeadset()
+        {
+            if (simulatorChecked) return;
+            bool headset = PostureMonitor.HeadsetActive;
+            simulatorWait += Time.unscaledDeltaTime;
+            if (!headset && simulatorWait < headsetDetectTimeout) return;
+            simulatorChecked = true;
+            foreach (var mb in FindObjectsByType<MonoBehaviour>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+            {
+                string n = mb.GetType().Name;
+                if (n == "XRInteractionSimulator" || n == "XRDeviceSimulator")
+                {
+                    if (mb.gameObject.activeSelf != !headset) mb.gameObject.SetActive(!headset);
+                    Debug.Log("[重力走私客] " + (headset ? "偵測到頭顯，不啟用 " : "沒偵測到頭顯，啟用 ") + n);
+                }
+            }
+        }
+
         void Update()
         {
+            DisableSimulatorIfHeadset();
             if (restartAction.WasPressedThisFrame()) Restart();
 
             switch (CurrentState)
@@ -90,11 +127,23 @@ namespace GravitySmuggler
         void UpdateCalibration()
         {
             bool pressed = calibrateAction.WasPressedThisFrame();
+            // 戴頭顯時，自動校正要等姿勢擺好（手把追蹤到、兩手等高、頭擺正）；按鈕校正不檢查，讓治療師可以強制校正
+            bool ready = true;
+            string hint = "";
+            if (PostureMonitor.HeadsetActive) ready = posture.ReadyToCalibrate(out hint);
+            CalibrationHint = hint;
             if (posture.head != null && autoCalibrateHold > 0f)
             {
-                float moved = (posture.head.position - lastHeadPos).magnitude / Mathf.Max(Time.deltaTime, 1e-4f);
+                float dt = Mathf.Max(Time.deltaTime, 1e-4f);
+                float moved = (posture.head.position - lastHeadPos).magnitude / dt;
                 lastHeadPos = posture.head.position;
-                stillTimer = moved < 0.08f ? stillTimer + Time.deltaTime : 0f;
+                if (posture.HandsLive)
+                {
+                    Vector3 mid = (posture.LeftPos + posture.RightPos) * 0.5f;
+                    moved = Mathf.Max(moved, (mid - lastMid).magnitude / dt);
+                    lastMid = mid;
+                }
+                stillTimer = ready && moved < 0.08f ? stillTimer + Time.deltaTime : 0f;
             }
             if (pressed || (autoCalibrateHold > 0f && stillTimer >= autoCalibrateHold))
             {
@@ -109,6 +158,7 @@ namespace GravitySmuggler
                     graceTimer = graceAfterRespawn;
                     CurrentState = State.Running;
                     audioSource.PlayOneShot(okClip);
+                    Haptics.Pulse(0.4f, 0.15f);
                 }
             }
         }
@@ -148,6 +198,7 @@ namespace GravitySmuggler
             alarmTimer = alarmDuration;
             SetAlarmLights(true);
             audioSource.PlayOneShot(alarmClip);
+            Haptics.Pulse(1f, 0.5f);
             Debug.Log($"[重力走私客] 警報 #{AlarmCount}：{reason}");
         }
 
