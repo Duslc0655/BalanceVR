@@ -194,7 +194,7 @@ namespace ForestLantern.EditorTools
                 new StatueDef(AnimalKind.Owl, "貓頭鷹", 24f, 1f),
                 new StatueDef(AnimalKind.Kyubi, "九尾狐", 41f, -1f),
             },
-            wind = Wind.Mode.None, compensationLimit = 4, boardHint = "點亮路上三座石像",
+            wind = Wind.Mode.None, compensationLimit = 4, boardHint = "",
         };
 
         /// <summary>第二關：L 型參道（直走後右轉），一直有小風。</summary>
@@ -210,7 +210,7 @@ namespace ForestLantern.EditorTools
                 new StatueDef(AnimalKind.Kirin, "麒麟", 48f, 1f),
             },
             wind = Wind.Mode.Gusts, breeze = 0f, gust = 0.8f, gustInterval = new Vector2(14f, 22f),
-            compensationLimit = 5, boardHint = "點亮三座石像　起風就站穩",
+            compensationLimit = 5, boardHint = "起風時站穩不動",
         };
 
         /// <summary>第三關：L 型（左轉）再接一段大圓弧（右彎），偶爾颳大風，要停下來站穩。</summary>
@@ -226,7 +226,7 @@ namespace ForestLantern.EditorTools
                 new StatueDef(AnimalKind.Ryujin, "龍神", 55f, -1f),
             },
             wind = Wind.Mode.Gusts, breeze = 0.42f, gust = 1.25f, gustInterval = new Vector2(12f, 18f), swayTolerance = 0.5f,
-            compensationLimit = 6, boardHint = "微風不停　大風來就站穩",
+            compensationLimit = 6, boardHint = "大風來時站穩不動",
         };
 
         /// <summary>三隻神獸跟在玩家身邊的位置：左前、右前、左前遠一點（大隻的放第三個）。</summary>
@@ -268,7 +268,7 @@ namespace ForestLantern.EditorTools
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             var rng = new System.Random(def.seed);
             var route = def.route;
-            float goalD = route.Length - 4f;
+            float goalD = route.Length - 0.9f;   // 終點就在神社樓梯前
             Vector3 endPos = route.At(route.Length), endTan = route.Tangent(route.Length);
             Vector3 shrinePos = endPos + endTan * 3f;
             var rb = route.Bounds;
@@ -337,7 +337,7 @@ namespace ForestLantern.EditorTools
                 BlockerBetween("Bound", bounds, line[line.Count - 1 - (line.Count - 1) % 4], line[line.Count - 1]);
             }
             BlockerBetween("Bound_Back", bounds, route.Side(-0.2f, -2.7f), route.Side(-0.2f, 2.7f));
-            BlockerBetween("Bound_Front", bounds, route.Side(route.Length - 0.8f, -2.7f), route.Side(route.Length - 0.8f, 2.7f));
+            BlockerBetween("Bound_Front", bounds, route.Side(route.Length + 0.1f, -2.7f), route.Side(route.Length + 0.1f, 2.7f));
 
             // ---------------------------------------------------------- 鳥居
             for (int i = 0; i < def.torii.Length; i++)
@@ -410,10 +410,12 @@ namespace ForestLantern.EditorTools
 
             // ---------------------------------------------------------- 終點：神社、石燈籠
             var shrineRot = Quaternion.LookRotation(endTan, Vector3.up);
-            Shrine(env, shrinePos).rotation = shrineRot;
+            var shrineRoot = Shrine(env, shrinePos);
+            shrineRoot.rotation = shrineRot;
+            ShrineEggs(shrineRoot, def.number);
             Vector3 goalPos = route.At(goalD);
             Quaternion goalRot = route.Rotation(goalD);
-            var goalLantern = StoneLantern(env, goalPos + route.Right(goalD) * 1.25f + route.Tangent(goalD) * 1.8f, 1.35f, false, true);
+            var goalLantern = StoneLantern(env, goalPos + route.Right(goalD) * 1.95f - route.Tangent(goalD) * 0.3f, 1.35f, false, true);
             goalLantern.transform.rotation = goalRot;
             var shrine = goalLantern.AddComponent<GoalShrine>();
             shrine.lanternWindow = goalLantern.transform.Find("Window").GetComponent<Renderer>();
@@ -521,6 +523,22 @@ namespace ForestLantern.EditorTools
             game.origin = xrOrigin;
             game.startPoint = startPoint;
             game.goal = shrine;
+
+            game.firstScene = Path.GetFileNameWithoutExtension(Level1Path);
+
+            // 空氣牆：離開參道就推回來（搖桿移動、真的走路都有效）
+            var keeper = new GameObject("PathKeeper").AddComponent<PathKeeper>();
+            var pts = new List<Vector3>();
+            for (int i = 0; i < route.P.Count; i += 4) pts.Add(route.P[i]);
+            pts.Add(route.P[route.P.Count - 1]);
+            keeper.points = pts.ToArray();
+            keeper.halfWidth = 2.0f;
+            keeper.origin = xrOrigin;
+
+            // 結算頁的按鈕要能用手把射線點：XR 的 UI 事件系統
+            var es = new GameObject("EventSystem");
+            es.AddComponent<UnityEngine.EventSystems.EventSystem>();
+            es.AddComponent<UnityEngine.XR.Interaction.Toolkit.UI.XRUIInputModule>();
 
             BuildHud(game);
             game.tutorial = BuildTutorial(env, game, RockPos, startPoint.position, "<b>第 " + def.number + " 關　" + def.title + "</b>", def.boardHint);
@@ -648,30 +666,60 @@ namespace ForestLantern.EditorTools
             // 平整的刻字面（稍微淺色，字比較好讀）
             var face = Shape(root, "Face", rb, Toon("RockFace", new Color(0.66f, 0.67f, 0.7f), 0f, new Color(0.06f, 0.06f, 0.08f), 0.2f), new Vector3(0f, 1.25f, -0.18f), new Vector3(2.5f, 1.75f, 0.25f));
 
-            TextMesh Txt(string n, Vector3 pos, float scale, int size, Color col, string text)
+            TextMesh Txt(Transform par, string n, int size, Color col, string text)
             {
                 var go = new GameObject(n);
-                go.transform.SetParent(root, false);
-                go.transform.localPosition = pos;
-                go.transform.localScale = Vector3.one * scale;
+                go.transform.SetParent(par, false);
+                go.transform.localScale = Vector3.one * 0.01f;
                 var tm = go.AddComponent<TextMesh>();
-                tm.anchor = TextAnchor.UpperCenter; tm.alignment = TextAlignment.Center;
+                tm.anchor = TextAnchor.MiddleCenter; tm.alignment = TextAlignment.Center;
                 tm.fontSize = size; tm.characterSize = 0.5f; tm.richText = true; tm.color = col; tm.text = text;
+                tm.lineSpacing = 1.1f;
                 return tm;
+            }
+            Transform Anchor(string n, Vector3 pos)
+            {
+                var a = new GameObject(n + "Face").transform;
+                a.SetParent(root, false);
+                a.localPosition = pos;
+                var blk = new GameObject(n + "Block").transform;
+                blk.SetParent(a, false);
+                return blk;
             }
             var ink = new Color(0.16f, 0.12f, 0.14f);
             var tb = root.gameObject.AddComponent<TutorialBoard>();
             tb.game = game;
-            tb.title = Txt("Title", new Vector3(0f, 1.9f, -0.33f), 0.032f, 56, new Color(0.62f, 0.18f, 0.12f), titleText);
-            tb.body = Txt("Body", new Vector3(0f, 1.62f, -0.33f), 0.024f, 48, ink, "");
-            tb.status = Txt("Status", new Vector3(0f, 1.02f, -0.33f), 0.026f, 48, new Color(0.62f, 0.18f, 0.12f), "");
+            // 大石頭：關卡名稱＋兩行目標，執行時自動放大佔滿石面（留一圈邊）
+            tb.mainBlock = Anchor("Main", new Vector3(0f, 1.25f, -0.33f));
+            tb.mainArea = new Vector2(1.75f, 1.0f);
+            tb.title = Txt(tb.mainBlock, "Main", 64, ink,
+                "<color=#9e2e1f><size=54>" + titleText + "</size></color>\n點亮石像召喚同伴\n沿著道路前往神社");
+            tb.body = null;
+
+            // 旁邊的小石頭：操作方式＋開始倒數
+            var small = new GameObject("ControlsRock").transform;
+            small.SetParent(root, false);
+            small.localPosition = new Vector3(2.35f, 0f, -0.35f);
+            Vector3 toV = viewer - small.position; toV.y = 0f;
+            small.rotation = Quaternion.LookRotation(-toV.normalized, Vector3.up);   // 字面朝向起點的玩家
+            Shape(small, "Rock", rb, rock, new Vector3(0f, 0.6f, 0.25f), new Vector3(1.35f, 1.2f, 0.8f), true);
+            Shape(small, "Face", rb, Toon("RockFace", new Color(0.66f, 0.67f, 0.7f), 0f, new Color(0.06f, 0.06f, 0.08f), 0.2f), new Vector3(0f, 0.62f, -0.08f), new Vector3(1.15f, 0.95f, 0.2f));
+            Shape(small, "Moss", rb, moss, new Vector3(0.2f, 1.17f, 0.3f), new Vector3(0.6f, 0.15f, 0.4f));
+            var cFace = new GameObject("ControlsFace").transform;
+            cFace.SetParent(small, false);
+            cFace.localPosition = new Vector3(0f, 0.62f, -0.2f);
+            var cBlock = new GameObject("ControlsBlock").transform;
+            cBlock.SetParent(cFace, false);
+            tb.controlsBlock = cBlock;
+            tb.controlsArea = new Vector2(0.75f, 0.55f);
+            tb.controls = Txt(cBlock, "Controls", 52, ink, "");
+            tb.status = null;
             tb.hint = hint;
-            tb.hideAfterDistance = 0f;   // 不收起，忘了操作就回來看
             // 石頭前的小燈，讓字在夜裡看得清楚
             var l = new GameObject("RockLight").AddComponent<Light>();
             l.transform.SetParent(root, false);
-            l.transform.localPosition = new Vector3(0f, 1.8f, -1.4f);
-            l.type = LightType.Point; l.range = 3.5f; l.intensity = 1.2f; l.color = new Color(1f, 0.85f, 0.65f); l.shadows = LightShadows.None;
+            l.transform.localPosition = new Vector3(0.9f, 1.8f, -1.5f);
+            l.type = LightType.Point; l.range = 4.5f; l.intensity = 1.2f; l.color = new Color(1f, 0.85f, 0.65f); l.shadows = LightShadows.None;
             return tb;
         }
 
@@ -913,6 +961,130 @@ namespace ForestLantern.EditorTools
             l.transform.localPosition = new Vector3(0f, 2.2f, -1.6f);
             l.type = LightType.Point; l.range = 6f; l.intensity = 1.2f; l.color = new Color(1f, 0.78f, 0.55f); l.shadows = LightShadows.None;
             return root;
+        }
+
+        /// <summary>
+        /// 神社前的小彩蛋，一關比一關多：第一關招財貓、第二關再加柴犬、第三關再加紅色達摩。
+        /// 都放在神社平台前緣（神社的座標：正面朝 -Z，平台頂面 y = 0.4）。
+        /// </summary>
+        static void ShrineEggs(Transform shrine, int level)
+        {
+            var b = LowPolyMeshes.Blob(10, 7);
+            var white = Toon("EggWhite", new Color(0.98f, 0.97f, 0.94f));
+            var red = Toon("EggRed", new Color(0.86f, 0.2f, 0.17f));
+            var gold = Toon("EggGold", new Color(1f, 0.8f, 0.3f), 1.6f, new Color(0.2f, 0.14f, 0.03f), 0.5f);
+            var ink = Toon("EggInk", new Color(0.12f, 0.1f, 0.1f), 0.5f, null, 0f);
+            var pink = Toon("EggPink", new Color(1f, 0.66f, 0.72f));
+
+            GameObject P(Transform par, string n, Material m, Vector3 pos, Vector3 size, Vector3 euler = default)
+            {
+                var go = Shape(par, n, b, m, pos, size);
+                go.transform.localRotation = Quaternion.Euler(euler);
+                return go;
+            }
+            Transform Root(string n, Vector3 localPos, float yaw)
+            {
+                var t = new GameObject(n).transform;
+                t.SetParent(shrine, false);
+                t.localPosition = localPos;
+                // 朝 -Z（參道方向）再稍微轉向中間
+                t.localRotation = Quaternion.Euler(0f, 180f + yaw, 0f);
+                return t;
+            }
+
+            // ---- 招財貓（左前）：白貓、紅項圈、金鈴、抱著金小判，左手招手（第三關換成真的貓）
+            if (level < 3)
+            {
+                var r = Root("Egg_ManekiNeko", new Vector3(-2.7f, 0.4f, -1.9f), -20f);
+                P(r, "Body", white, new Vector3(0f, 0.15f, 0f), new Vector3(0.26f, 0.3f, 0.22f));
+                P(r, "Head", white, new Vector3(0f, 0.38f, 0.01f), new Vector3(0.28f, 0.23f, 0.22f));
+                foreach (float sx in new[] { -1f, 1f })
+                {
+                    var ear = Shape(r, "Ear", LowPolyMeshes.Frustum(4, 0.05f, 0f, 0.08f), white, new Vector3(sx * 0.08f, 0.47f, 0f), Vector3.one);
+                    ear.transform.localRotation = Quaternion.Euler(0f, 45f, -sx * 15f);
+                    var inner = Shape(r, "EarInner", LowPolyMeshes.Frustum(4, 0.03f, 0f, 0.055f), red, new Vector3(sx * 0.08f, 0.475f, 0.012f), Vector3.one);
+                    inner.transform.localRotation = Quaternion.Euler(0f, 45f, -sx * 15f);
+                    P(r, "Eye", ink, new Vector3(sx * 0.055f, 0.39f, 0.11f), new Vector3(0.04f, 0.012f, 0.01f), new Vector3(0f, 0f, sx * 8f));
+                    P(r, "Cheek", pink, new Vector3(sx * 0.085f, 0.35f, 0.1f), new Vector3(0.035f, 0.02f, 0.01f));
+                    P(r, "Foot", white, new Vector3(sx * 0.07f, 0.02f, 0.08f), new Vector3(0.08f, 0.05f, 0.1f));
+                }
+                P(r, "Nose", pink, new Vector3(0f, 0.365f, 0.115f), new Vector3(0.02f, 0.014f, 0.01f));
+                P(r, "Spot", Toon("EggOrange", new Color(0.95f, 0.6f, 0.25f)), new Vector3(0.07f, 0.46f, 0.02f), new Vector3(0.09f, 0.04f, 0.12f));
+                P(r, "Spot", ink, new Vector3(-0.08f, 0.2f, -0.06f), new Vector3(0.1f, 0.1f, 0.08f));
+                Shape(r, "Collar", LowPolyMeshes.Frustum(10, 0.11f, 0.1f, 0.03f), red, new Vector3(0f, 0.27f, 0.01f), Vector3.one);
+                P(r, "Bell", gold, new Vector3(0f, 0.25f, 0.11f), Vector3.one * 0.045f);
+                // 右手抱金小判
+                P(r, "Arm", white, new Vector3(0.09f, 0.17f, 0.1f), new Vector3(0.07f, 0.12f, 0.07f));
+                P(r, "Koban", gold, new Vector3(0.05f, 0.14f, 0.13f), new Vector3(0.1f, 0.14f, 0.02f), new Vector3(0f, 0f, 15f));
+                // 左手招手（支點在肩膀）
+                var arm = new GameObject("BeckonArm").transform;
+                arm.SetParent(r, false);
+                arm.localPosition = new Vector3(-0.11f, 0.28f, 0.04f);
+                P(arm, "Arm", white, new Vector3(0f, 0.07f, 0.01f), new Vector3(0.07f, 0.15f, 0.07f));
+                P(arm, "Paw", white, new Vector3(0f, 0.15f, 0.02f), new Vector3(0.075f, 0.07f, 0.06f));
+                arm.gameObject.AddComponent<Beckon>();
+                P(r, "Tail", white, new Vector3(0.05f, 0.05f, -0.13f), new Vector3(0.05f, 0.05f, 0.12f), new Vector3(20f, 30f, 0f));
+            }
+
+            // ---- 柴犬（右前）：赤柴，乖乖坐著，捲尾巴、白色裏白
+            if (level >= 2)
+            {
+                var r = Root("Egg_Shiba", new Vector3(2.7f, 0.4f, -1.9f), 20f);
+                var tan = Toon("EggShiba", new Color(0.88f, 0.55f, 0.27f));
+                var cream = Toon("EggCream", new Color(1f, 0.95f, 0.85f));
+                P(r, "Haunch", tan, new Vector3(0f, 0.1f, -0.05f), new Vector3(0.22f, 0.2f, 0.24f));
+                P(r, "Chest", tan, new Vector3(0f, 0.24f, 0.04f), new Vector3(0.17f, 0.3f, 0.16f), new Vector3(-12f, 0f, 0f));
+                P(r, "Bib", cream, new Vector3(0f, 0.24f, 0.11f), new Vector3(0.11f, 0.22f, 0.05f), new Vector3(-12f, 0f, 0f));
+                foreach (float sx in new[] { -1f, 1f })
+                {
+                    Shape(r, "Leg", LowPolyMeshes.Frustum(6, 0.02f, 0.024f, 0.2f), tan, new Vector3(sx * 0.045f, 0f, 0.1f), Vector3.one);
+                    P(r, "Paw", cream, new Vector3(sx * 0.045f, 0.015f, 0.115f), new Vector3(0.045f, 0.03f, 0.06f));
+                    P(r, "Thigh", tan, new Vector3(sx * 0.09f, 0.08f, -0.02f), new Vector3(0.08f, 0.13f, 0.17f));
+                    var ear = Shape(r, "Ear", LowPolyMeshes.Frustum(4, 0.04f, 0f, 0.07f), tan, new Vector3(sx * 0.055f, 0.47f, 0.06f), Vector3.one);
+                    ear.transform.localRotation = Quaternion.Euler(-5f, 45f, -sx * 12f);
+                    P(r, "Eye", ink, new Vector3(sx * 0.04f, 0.43f, 0.15f), new Vector3(0.025f, 0.02f, 0.012f));
+                    P(r, "Brow", cream, new Vector3(sx * 0.04f, 0.46f, 0.14f), new Vector3(0.022f, 0.012f, 0.01f));
+                }
+                P(r, "Head", tan, new Vector3(0f, 0.42f, 0.08f), new Vector3(0.17f, 0.15f, 0.15f));
+                P(r, "Muzzle", cream, new Vector3(0f, 0.39f, 0.15f), new Vector3(0.09f, 0.07f, 0.08f));
+                P(r, "Nose", ink, new Vector3(0f, 0.405f, 0.195f), new Vector3(0.03f, 0.02f, 0.02f));
+                P(r, "Tail", tan, new Vector3(0f, 0.2f, -0.17f), new Vector3(0.09f, 0.09f, 0.07f));
+                P(r, "TailCurl", cream, new Vector3(0f, 0.25f, -0.14f), new Vector3(0.06f, 0.06f, 0.05f));
+                Shape(r, "Collar", LowPolyMeshes.Frustum(10, 0.065f, 0.06f, 0.025f), red, new Vector3(0f, 0.33f, 0.07f), Vector3.one).transform.localRotation = Quaternion.Euler(-15f, 0f, 0f);
+            }
+
+            // ---- 第三關：一隻圓滾滾的胖貓，跟招財貓同色（白底、橘黑花斑、紅項圈金鈴），懶懶趴在賽錢箱上睡覺
+            if (level >= 3)
+            {
+                var r = Root("Egg_SleepingCat", new Vector3(0.05f, 1.275f, -1.62f), 0f);
+                r.localRotation = Quaternion.Euler(0f, 180f + 70f, 0f);   // 側趴，臉朝參道這邊
+                var orange = Toon("EggOrange", new Color(0.95f, 0.6f, 0.25f));
+                var breath = new GameObject("Breath").transform;
+                breath.SetParent(r, false);
+                var bb = breath.gameObject.AddComponent<Bobbing>(); bb.height = 0.005f; bb.speed = 1f;
+                // 圓滾滾的身體
+                P(breath, "Body", white, new Vector3(0f, 0.1f, 0f), new Vector3(0.3f, 0.2f, 0.34f));
+                P(breath, "Patch", orange, new Vector3(-0.05f, 0.17f, -0.06f), new Vector3(0.14f, 0.07f, 0.13f));
+                P(breath, "Patch", ink, new Vector3(0.07f, 0.16f, 0.07f), new Vector3(0.1f, 0.06f, 0.09f));
+                // 大圓臉靠在前腳上
+                Vector3 h = new Vector3(0.01f, 0.1f, 0.2f);
+                P(r, "Head", white, h, new Vector3(0.2f, 0.16f, 0.16f));
+                P(r, "HeadPatch", orange, h + new Vector3(-0.05f, 0.05f, -0.01f), new Vector3(0.08f, 0.05f, 0.09f));
+                P(r, "Nose", pink, h + new Vector3(0f, -0.012f, 0.08f), new Vector3(0.016f, 0.011f, 0.008f));
+                foreach (float sx in new[] { -1f, 1f })
+                {
+                    var ear = Shape(r, "Ear", LowPolyMeshes.Frustum(4, 0.035f, 0f, 0.055f), sx < 0 ? orange : white, h + new Vector3(sx * 0.055f, 0.06f, -0.01f), Vector3.one);
+                    ear.transform.localRotation = Quaternion.Euler(-10f, 45f, -sx * 22f);
+                    P(r, "EyeClosed", ink, h + new Vector3(sx * 0.038f, 0.01f, 0.075f), new Vector3(0.032f, 0.006f, 0.006f), new Vector3(0f, 0f, sx * -12f));
+                    P(r, "Cheek", pink, h + new Vector3(sx * 0.062f, -0.022f, 0.065f), new Vector3(0.03f, 0.016f, 0.008f));
+                    P(r, "Paw", white, new Vector3(sx * 0.04f, 0.025f, 0.26f), new Vector3(0.05f, 0.04f, 0.07f));
+                }
+                Shape(r, "Collar", LowPolyMeshes.Frustum(10, 0.075f, 0.07f, 0.025f), red, h + new Vector3(0f, -0.04f, -0.06f), Vector3.one).transform.localRotation = Quaternion.Euler(70f, 0f, 0f);
+                P(r, "Bell", gold, h + new Vector3(0f, -0.07f, 0.02f), Vector3.one * 0.035f);
+                // 尾巴繞到身體前面
+                P(r, "Tail", white, new Vector3(0.13f, 0.035f, -0.06f), new Vector3(0.055f, 0.05f, 0.17f), new Vector3(0f, 20f, 0f));
+                P(r, "TailTip", ink, new Vector3(0.14f, 0.035f, 0.08f), new Vector3(0.05f, 0.045f, 0.09f), new Vector3(0f, -15f, 0f));
+            }
         }
 
         enum AnimalKind { Komainu, Owl, Kyubi, Shika, Tanuki, Kirin, Usagi, Baku, Ryujin }
@@ -1765,6 +1937,8 @@ namespace ForestLantern.EditorTools
             foreach (var r in env.GetComponentsInChildren<MeshRenderer>(true))
             {
                 if (r.GetComponentInParent<Bobbing>(true) != null || r.GetComponentInParent<GoalShrine>(true) != null) continue;
+                if (r.GetComponent<TextMesh>() != null) continue;   // 文字會變，不能合批
+                if (r.GetComponentInParent<Beckon>(true) != null) continue;   // 招財貓的手會動
                 if (r.transform.name == "GoalGlow" || IsUnder(r.transform, "Statues") || r.name == "DishFlame" || r.name.Contains("Halo") || IsUnder(r.transform, "TutorialBoard")) continue;
                 GameObjectUtility.SetStaticEditorFlags(r.gameObject, flags);
             }

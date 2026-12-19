@@ -53,6 +53,8 @@ namespace ForestLantern
         public float Sway { get; private set; }
         public bool Lit { get; private set; } = true;
         public float RelightProgress { get; private set; }
+        /// <summary>這一趟火力最低到多少（評分用）。</summary>
+        public float MinLife { get; private set; } = 1f;
 
         // 統計
         public int Extinguishes { get; private set; }
@@ -87,7 +89,7 @@ namespace ForestLantern
         public void ResetCandle()
         {
             Place();
-            Life = 1f; Lit = true; angle = velocity = Vector2.zero;
+            Life = 1f; MinLife = 1f; Lit = true; angle = velocity = Vector2.zero;
             lastPos = transform.position; lastVel = Vector3.zero; settleFrames = 3;
             Extinguishes = Episodes = 0; CompSeconds = ShrugSeconds = LeanSeconds = BendSeconds = 0f;
             inEpisode = false; episodeTimer = 0f; relightTimer = 0f; RelightProgress = 0f;
@@ -159,6 +161,7 @@ namespace ForestLantern
             var w = Wind.Instance;
             if (w != null) drain += w.SwayDrain(Sway);
 
+            if (Lit) MinLife = Mathf.Min(MinLife, Life);
             if (Lit)
             {
                 if (drain > 0f) Life -= drain / secondsToExtinguish * dt;

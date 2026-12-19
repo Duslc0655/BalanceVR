@@ -14,7 +14,7 @@ namespace ForestLantern
     /// </summary>
     public class LanternGame : MonoBehaviour
     {
-        public enum State { Calibrating, Walking, Finished }
+        public enum State { Calibrating, Walking, Finished, Failed }
         public static LanternGame Instance { get; private set; }
 
         [Header("關卡")]
@@ -23,6 +23,13 @@ namespace ForestLantern
         [Tooltip("過關後按 A／Enter 載入的場景名稱；空白 = 最後一關")]
         public string nextScene = "";
         public bool HasNextLevel => !string.IsNullOrEmpty(nextScene);
+        [Tooltip("最後一關的「下個步道」回到這個場景")]
+        public string firstScene = "Level1_Sando";
+        [Tooltip("第三朵花：兩邊燭火的火力一路都保持在這個比例以上")]
+        [Range(0f, 1f)] public float steadyFlameLimit = 0.5f;
+        /// <summary>失敗時是哪一邊的燭火熄了。</summary>
+        public Candle FailedCandle { get; private set; }
+        public string FailReason { get; private set; } = "";
         public string spiritName = "稻荷狐、狛犬、神鹿";
         [TextArea] public string trainedParts = "肩胛穩定（斜方肌下束、前鋸肌）\n軀幹直立（豎脊肌、腹斜肌）";
         [Tooltip("第三朵花：兩側代償次數加起來不超過這個數")]
@@ -45,6 +52,8 @@ namespace ForestLantern
         public bool forceFloorOrigin = true;
         [Tooltip("進入 Play 後最多等幾秒確認有沒有頭顯，沒有才啟用 XR 模擬器")]
         public float headsetDetectTimeout = 1.5f;
+        [Tooltip("電腦（鍵鼠模擬器）測試時的眼睛高度（公尺）")]
+        public float simulatorEyeHeight = 1.5f;
         [Tooltip("還沒開始就走離起點這麼遠（公尺），自動校正並開始")]
         public float leaveStartDistance = 1.5f;
 
@@ -75,6 +84,8 @@ namespace ForestLantern
             }
         }
 
+        public float MinFlame => Mathf.Min(leftCandle.MinLife, rightCandle.MinLife);
+        public bool SteadyFlame => MinFlame >= steadyFlameLimit;
         public int TotalExtinguishes => leftCandle.Extinguishes + rightCandle.Extinguishes;
         public int TotalEpisodes => leftCandle.Episodes + rightCandle.Episodes;
         public float CleanRatio => RunTime > 0f ? 1f - Mathf.Clamp01(Mathf.Max(leftCandle.CompSeconds, rightCandle.CompSeconds) / RunTime) : 1f;
@@ -113,9 +124,28 @@ namespace ForestLantern
         void OnEnable() { calibrateAction.Enable(); restartAction.Enable(); }
         void OnDisable() { calibrateAction.Disable(); restartAction.Disable(); }
 
+        bool simulatorOn;
+        float simulatorTimer;
+        bool simulatorHeightFixed;
+
+        /// <summary>鍵鼠模擬器的頭預設偏高：開了模擬器之後把眼睛高度調到 simulatorEyeHeight。</summary>
+        void FixSimulatorHeight()
+        {
+            if (!simulatorOn || simulatorHeightFixed || origin == null || origin.Camera == null) return;
+            simulatorTimer += Time.unscaledDeltaTime;
+            if (simulatorTimer < 0.5f) return;
+            simulatorHeightFixed = true;
+            var offset = origin.CameraFloorOffsetObject != null ? origin.CameraFloorOffsetObject.transform : null;
+            if (offset == null) return;
+            float h = origin.Camera.transform.position.y - origin.transform.position.y;
+            offset.localPosition += Vector3.up * (simulatorEyeHeight - h);
+            Debug.Log("[點燈人] 模擬器眼睛高度 " + h.ToString("F2") + " → " + simulatorEyeHeight.ToString("F2"));
+        }
+
         void Update()
         {
             EnableSimulatorIfNoHeadset();
+            FixSimulatorHeight();
             if (restartAction.WasPressedThisFrame()) Restart();
 
             switch (CurrentState)
@@ -126,7 +156,10 @@ namespace ForestLantern
                     if (calibrateAction.WasPressedThisFrame()) posture.Calibrate();
                     break;
                 case State.Finished:
-                    if (HasNextLevel && calibrateAction.WasPressedThisFrame()) SceneManager.LoadScene(nextScene);
+                    if (calibrateAction.WasPressedThisFrame()) NextLevel();
+                    break;
+                case State.Failed:
+                    if (calibrateAction.WasPressedThisFrame()) Restart();
                     break;
             }
         }
@@ -147,6 +180,7 @@ namespace ForestLantern
                 if (n == "XRInteractionSimulator" || n == "XRDeviceSimulator")
                 {
                     if (mb.gameObject.activeSelf != !headset) mb.gameObject.SetActive(!headset);
+                    if (!headset) simulatorOn = true;
                     Debug.Log("[點燈人] " + (headset ? "偵測到頭顯，不啟用 " : "沒偵測到頭顯，啟用 ") + n);
                 }
             }
@@ -202,10 +236,25 @@ namespace ForestLantern
             ShowToast("出發吧，慢慢走");
         }
 
+        /// <summary>蠟燭熄了就判定失敗，跳出「再走一次」。</summary>
         public void OnCandleOut(Candle c)
         {
             audioSource.PlayOneShot(softOut, 0.6f);
-            ShowToast(SidePosture.SideLabel(c.side) + "邊的燈熄了，把" + SidePosture.SideLabel(c.side) + "肩放鬆、身體站直，等它重新點亮");
+            if (CurrentState != State.Walking) return;
+            CurrentState = State.Failed;
+            FailedCandle = c;
+            var w = Wind.Instance;
+            bool gust = w != null && w.CurrentPhase == Wind.Phase.Gust && w.WalkingInGust > 0f;
+            string side = SidePosture.SideLabel(c.side);
+            FailReason = gust ? "起風時還在走，燭火被吹熄了。\n下次看到「起風了」就停下來站穩。"
+                : side + "邊的燭火熄了。\n" + side + "肩放鬆往下、身體站直，再慢慢走一次。";
+            Haptics.PulseBoth(0.4f, 0.2f);
+        }
+
+        /// <summary>成功後前往下一條步道（最後一關回到第一關）。</summary>
+        public void NextLevel()
+        {
+            SceneManager.LoadScene(HasNextLevel ? nextScene : firstScene);
         }
 
         public void OnCandleRelit(Candle c)
@@ -220,10 +269,43 @@ namespace ForestLantern
             Haptics.PulseBoth(0.35f, 0.15f);
         }
 
+        bool movementLocked;
+        Vector3 lockedHead;
+
+        /// <summary>
+        /// 通關後把頭固定在原地：不管是搖桿、鍵鼠模擬器還是真的在房間裡走，頭一離開就把 XR Origin 移回來。
+        /// </summary>
+        void LockMovement(bool on)
+        {
+            movementLocked = on;
+            if (on && posture != null && posture.head != null) lockedHead = posture.head.position;
+        }
+
+        void LateUpdate()
+        {
+            if (!movementLocked || origin == null || posture == null || posture.head == null) return;
+            Vector3 d = posture.head.position - lockedHead; d.y = 0f;
+            if (d.sqrMagnitude < 1e-6f) return;
+            var cc = origin.GetComponent<CharacterController>();
+            bool ccOn = cc != null && cc.enabled;
+            if (ccOn) cc.enabled = false;
+            origin.transform.position -= d;
+            if (ccOn) cc.enabled = true;
+        }
+
+        /// <summary>通關後鎖住搖桿移動和轉向，重來時再打開。</summary>
+        void SetLocomotion(bool on)
+        {
+            foreach (var lp in FindObjectsByType<UnityEngine.XR.Interaction.Toolkit.Locomotion.LocomotionProvider>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+                lp.enabled = on;
+        }
+
         public void OnReachedGoal()
         {
             if (CurrentState != State.Walking) return;
             CurrentState = State.Finished;
+            SetLocomotion(false);
+            LockMovement(true);
             audioSource.PlayOneShot(chimeGoal);
             Haptics.PulseBoth(0.4f, 0.3f);
             Score();
@@ -247,8 +329,8 @@ namespace ForestLantern
         {
             Flowers = 0;
             if (StatuesLit >= StatueTotal) Flowers++;
-            if (TotalExtinguishes == 0) Flowers++;
             if (TotalEpisodes <= compensationLimit) Flowers++;
+            if (SteadyFlame) Flowers++;
             Feedback = BuildFeedback();
             Progress = CompareWithLast();
         }
@@ -343,8 +425,10 @@ namespace ForestLantern
             if (tutorial != null) tutorial.ResetBoard();
             leftCandle.ResetCandle();
             rightCandle.ResetCandle();
-            RunTime = 0f; stillTimer = 0f; Flowers = 0; Feedback = Progress = "";
+            RunTime = 0f; stillTimer = 0f; Flowers = 0; Feedback = Progress = ""; FailReason = ""; FailedCandle = null;
             CurrentState = State.Calibrating;
+            SetLocomotion(true);
+            LockMovement(false);
         }
 
         public void ShowToast(string msg) { Toast = msg; ToastTime = Time.time; }

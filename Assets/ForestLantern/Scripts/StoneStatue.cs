@@ -11,10 +11,8 @@ namespace ForestLantern
         public string spiritName = "稻荷狐";
         [Tooltip("燈台的燈芯：蠟燭火苗靠近這裡就點亮")]
         public Transform wick;
-        [Tooltip("水平距離多近算點到（公尺）")]
-        public float lightRadius = 0.38f;
-        [Tooltip("高度差多少以內算點到（公尺）")]
-        public float lightHeight = 0.45f;
+        [Tooltip("火苗離燈芯多近算碰到（公尺）")]
+        public float contactRadius = 0.09f;
         [Tooltip("石像頭頂：神獸從這裡跳出來")]
         public Transform spiritSpawn;
         [Tooltip("神獸跳下來的落點（參道邊）")]
@@ -50,9 +48,10 @@ namespace ForestLantern
         bool Near(Candle c)
         {
             if (c == null || !c.Lit || c.flamePivot == null || wick == null) return false;
-            Vector3 d = c.flamePivot.position - wick.position;
-            float dy = Mathf.Abs(d.y); d.y = 0f;
-            return d.magnitude < lightRadius && dy < lightHeight;
+            // 手上的火苗要真的碰到燈芯（火焰中心對燈芯上方一點點）
+            Vector3 flame = c.flamePivot.position + c.flamePivot.up * 0.035f;
+            Vector3 target = wick.position + Vector3.up * 0.02f;
+            return (flame - target).sqrMagnitude < contactRadius * contactRadius;
         }
 
         void Update()
