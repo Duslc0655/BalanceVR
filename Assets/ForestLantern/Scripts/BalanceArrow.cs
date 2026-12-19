@@ -98,7 +98,7 @@ namespace ForestLantern
             if (game == null || game.CurrentState != LanternGame.State.Walking) return false;
             var p = candle.posture;
             if (p == null || !p.IsCalibrated) return false;
-            if (!candle.Lit) return false;
+            if (!candle.Lit || !candle.Held) return false;
 
             var side = candle.side;
             float lv = p.Level(side);

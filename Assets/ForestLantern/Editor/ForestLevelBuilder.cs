@@ -506,8 +506,10 @@ namespace ForestLantern.EditorTools
             probe.AddComponent<SphereCollider>().radius = 0.12f;
             probe.AddComponent<HeadProbe>();
 
+            CandleTable(env);
             var left = BuildCandle(player, "Candle_Left", SidePosture.Side.Left, posture);
             var right = BuildCandle(player, "Candle_Right", SidePosture.Side.Right, posture);
+            BuildHands(player, posture);
 
             var game = new GameObject("LanternGame").AddComponent<LanternGame>();
             game.levelNumber = def.number;
@@ -604,7 +606,6 @@ namespace ForestLantern.EditorTools
             // 手燭：淺盤 + 短握柄
             Shape(root, "Dish", LowPolyMeshes.Frustum(10, 0.045f, 0.055f, 0.012f), brass, Vector3.zero, Vector3.one);
             Shape(root, "Stem", LowPolyMeshes.Frustum(8, 0.012f, 0.012f, 0.1f), brass, new Vector3(0f, -0.1f, 0f), Vector3.one);
-            BuildHoldingHand(root, side);
             Shape(root, "Candle", LowPolyMeshes.Frustum(10, 0.02f, 0.019f, 0.11f), wax, new Vector3(0f, 0.012f, 0f), Vector3.one);
             Shape(root, "Wick", LowPolyMeshes.Frustum(4, 0.002f, 0.0015f, 0.012f), wick, new Vector3(0f, 0.122f, 0f), Vector3.one);
 
@@ -634,41 +635,87 @@ namespace ForestLantern.EditorTools
             c.flameHalo = Halo(pivot, "FlameHalo", new Vector3(0f, 0.025f, 0f), 0.16f, new Color(1f, 0.62f, 0.3f)).GetComponent<Renderer>();
             c.smoke = Smoke(pivot);
             c.relightSparkles = Sparkles("RelightSparkles", pivot, new Vector3(0f, 0.03f, 0f), 20, 0.25f);
-            root.position = new Vector3(side == SidePosture.Side.Left ? -0.2f : 0.2f, 1.1f, 0.35f);
+            // 放在起點身後的供桌上（左邊那根在玩家面向桌子時的左手邊）
+            root.SetPositionAndRotation(TablePos + new Vector3(0.02f, 0.95f, side == SidePosture.Side.Left ? -0.13f : 0.13f), Quaternion.LookRotation(Vector3.right, Vector3.up));
             return c;
         }
 
-        /// <summary>
-        /// 握著手燭握柄的卡通手（取代手把模型）：手背在外側，四指從前面繞過握柄，大拇指壓在上面，下面接一小段藍染袖口。
-        /// 蠟燭的座標：+Z 朝前、+X 朝右，握柄從 y = 0 往下 0.1。
-        /// </summary>
-        static void BuildHoldingHand(Transform root, SidePosture.Side side)
-        {
-            float sx = side == SidePosture.Side.Right ? 1f : -1f;
-            var skin = Toon("Skin", new Color(1f, 0.83f, 0.7f), 1.6f, null, 0.3f);
-            var skinShade = Toon("SkinShade", new Color(0.96f, 0.74f, 0.62f), 1.6f, null, 0.25f);
-            var sleeve = Toon("Sleeve", new Color(0.22f, 0.3f, 0.5f), 1.8f, null, 0.3f);
-            var hand = new GameObject("Hand").transform;
-            hand.SetParent(root, false);
+        /// <summary>起點身後的供桌（開場面向大石頭，轉身就看到）。玩家要從這裡拿起兩根蠟燭才會開始。</summary>
+        static readonly Vector3 TablePos = new Vector3(-0.68f, 0f, 0.06f);
 
-            // 手掌＋手背：在握柄外側
-            Shape(hand, "Palm", blob, skin, new Vector3(sx * 0.026f, -0.052f, -0.004f), new Vector3(0.042f, 0.082f, 0.07f));
-            // 四根彎起來的手指：從外側繞到握柄前面，小指最小
-            float[] ys = { -0.024f, -0.044f, -0.063f, -0.08f };
-            float[] sz = { 1f, 1f, 0.92f, 0.8f };
-            for (int i = 0; i < 4; i++)
+        static void CandleTable(Transform parent)
+        {
+            var root = new GameObject("CandleTable").transform;
+            root.SetParent(parent);
+            root.position = TablePos;
+            var wood = Lit("TableWood", new Color(0.62f, 0.42f, 0.28f));
+            var cloth = Toon("TableCloth", new Color(0.97f, 0.95f, 0.9f), 1.4f, null, 0.2f);
+            Box("Top", root, new Vector3(0f, 0.83f, 0f), new Vector3(0.36f, 0.04f, 0.56f), wood, true);
+            Box("Cloth", root, new Vector3(0f, 0.852f, 0f), new Vector3(0.2f, 0.004f, 0.5f), cloth, false);
+            foreach (float x in new[] { -0.15f, 0.15f })
+                foreach (float z in new[] { -0.24f, 0.24f })
+                    Box("Leg", root, new Vector3(x, 0.405f, z), new Vector3(0.04f, 0.81f, 0.04f), wood, false);
+            Box("Rail", root, new Vector3(0f, 0.12f, -0.24f), new Vector3(0.3f, 0.03f, 0.03f), wood, false);
+            Box("Rail", root, new Vector3(0f, 0.12f, 0.24f), new Vector3(0.3f, 0.03f, 0.03f), wood, false);
+        }
+
+        const string HandModelLeft = "Assets/Samples/XR Hands/1.8.1/HandVisualizer/Models/LeftHand.fbx";
+        const string HandModelRight = "Assets/Samples/XR Hands/1.8.1/HandVisualizer/Models/RightHand.fbx";
+        const string HandVisualLeft = "Assets/Samples/XR Interaction Toolkit/3.5.1/Hands Interaction Demo/Prefabs/LeftHandQuestVisual.prefab";
+
+        /// <summary>
+        /// 用專案裡現有的 VR 手模（XR Hands 範例的 Quest 手 + XR Interaction Toolkit 手部範例的材質）。
+        /// 手模型座標：手指朝 +Z、掌心朝 -Y、手指繞骨頭 X 軸彎曲。握蠟燭時掌心貼著握柄、食指在上、大拇指壓在上面。
+        /// </summary>
+        static void BuildHands(Transform parent, SidePosture posture)
+        {
+            var visual = AssetDatabase.LoadAssetAtPath<GameObject>(HandVisualLeft);
+            Material[] mats = null;
+            if (visual != null)
             {
-                float k = sz[i];
-                var f = Shape(hand, "Finger" + i, blob, skin, new Vector3(sx * 0.004f, ys[i], 0.019f), new Vector3(0.05f * k, 0.019f * k, 0.022f * k));
-                f.transform.localRotation = Quaternion.Euler(0f, sx * 12f, 0f);
-                Shape(hand, "FingerTip" + i, blob, skinShade, new Vector3(-sx * 0.017f, ys[i], 0.008f), new Vector3(0.018f * k, 0.017f * k, 0.02f * k));
+                var vr = visual.GetComponentInChildren<SkinnedMeshRenderer>(true);
+                if (vr != null) mats = vr.sharedMaterials;
             }
-            // 大拇指：從後面（靠玩家這側）繞過來壓在食指上
-            var thumb = Shape(hand, "Thumb", blob, skin, new Vector3(sx * 0.004f, -0.012f, -0.017f), new Vector3(0.046f, 0.02f, 0.022f));
-            thumb.transform.localRotation = Quaternion.Euler(0f, -sx * 20f, sx * 8f);
-            // 手腕和袖口
-            Shape(hand, "Wrist", blob, skin, new Vector3(sx * 0.03f, -0.1f, -0.012f), new Vector3(0.04f, 0.05f, 0.045f));
-            Shape(hand, "Sleeve", LowPolyMeshes.Frustum(10, 0.034f, 0.03f, 0.05f), sleeve, new Vector3(sx * 0.032f, -0.165f, -0.016f), Vector3.one);
+            foreach (var side in new[] { SidePosture.Side.Left, SidePosture.Side.Right })
+            {
+                bool left = side == SidePosture.Side.Left;
+                var model = AssetDatabase.LoadAssetAtPath<GameObject>(left ? HandModelLeft : HandModelRight);
+                if (model == null) { Debug.LogWarning("[點燈人] 找不到手模型"); return; }
+                var go = (GameObject)PrefabUtility.InstantiatePrefab(model);
+                go.name = left ? "Hand_Left" : "Hand_Right";
+                go.transform.SetParent(parent, false);
+                if (mats != null)
+                    foreach (var r in go.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                    {
+                        r.sharedMaterials = mats;
+                        r.updateWhenOffscreen = true;
+                        r.shadowCastingMode = ShadowCastingMode.Off;
+                    }
+                string pre = left ? "L_" : "R_";
+                Transform Find(string n) { foreach (var t in go.GetComponentsInChildren<Transform>(true)) if (t.name == pre + n) return t; return null; }
+                var ip = Find("IndexProximal"); var lp = Find("LittleProximal");
+                float xm = ip != null && lp != null ? (go.transform.InverseTransformPoint(ip.position).x + go.transform.InverseTransformPoint(lp.position).x) * 0.5f : 0f;
+                // 握柄在手模型座標裡的位置：沿著食指到小指那條線，掌心下方 2.7 公分、近節指骨的位置
+                Vector3 cm = new Vector3(xm, -0.027f, 0.005f);
+                float theta = left ? 90f : -90f;
+                Quaternion rz = Quaternion.Euler(0f, 0f, theta);
+
+                var h = go.AddComponent<CandleHand>();
+                h.posture = posture;
+                h.side = side;
+                h.gripLocalEuler = new Vector3(0f, 0f, theta);
+                h.gripLocalPos = new Vector3(0f, -0.045f, 0f) - rz * cm;
+                h.controllerLocalEuler = new Vector3(0f, 0f, theta);
+                h.controllerLocalPos = new Vector3(0f, 0f, -0.02f) - rz * cm;
+                var names = new List<string>(); var angles = new List<float>();
+                void Curl(string n, float a) { names.Add(pre + n); angles.Add(a); }
+                Curl("IndexProximal", 45f); Curl("IndexIntermediate", 65f); Curl("IndexDistal", 25f);
+                foreach (var f in new[] { "Middle", "Ring", "Little" })
+                { Curl(f + "Proximal", 50f); Curl(f + "Intermediate", 70f); Curl(f + "Distal", 30f); }
+                Curl("ThumbProximal", 15f); Curl("ThumbDistal", 25f);
+                h.curlBones = names.ToArray();
+                h.curlAngles = angles.ToArray();
+            }
         }
 
         /// <summary>
@@ -727,7 +774,7 @@ namespace ForestLantern.EditorTools
             tb.mainBlock = Anchor("Main", new Vector3(0f, 1.25f, -0.33f));
             tb.mainArea = new Vector2(1.75f, 1.0f);
             tb.title = Txt(tb.mainBlock, "Main", 64, ink,
-                "<color=#9e2e1f><size=54>" + titleText + "</size></color>\n點亮石像召喚同伴\n沿著道路前往神社");
+                "<color=#9e2e1f><size=54>" + titleText + "</size></color>\n拿起蠟燭\n召集夥伴\n前往神龕");
             tb.body = null;
 
             // 旁邊的小石頭：操作方式＋開始倒數

@@ -52,10 +52,8 @@ namespace ForestLantern
         public float headsetDetectTimeout = 1.5f;
         [Tooltip("電腦（鍵鼠模擬器）測試時的眼睛高度（公尺）")]
         public float simulatorEyeHeight = 1.5f;
-        [Tooltip("一移動就開始：頭在水平方向離開起始位置這麼遠（公尺），用移動前的姿勢校正並開始")]
-        public float moveStartDistance = 0.25f;
-        [Tooltip("進場後先等幾秒（等頭顯和模擬器高度穩定）才開始偵測移動")]
-        public float moveStartDelay = 0.6f;
+        [Tooltip("兩根蠟燭都拿在手上多久（秒）就開始")]
+        public float bothHeldDelay = 0.4f;
 
         public State CurrentState { get; private set; } = State.Calibrating;
         public float RunTime { get; private set; }
@@ -184,28 +182,18 @@ namespace ForestLantern
             }
         }
 
-        Vector3 moveBaseHead;
-        float moveWait;
+        float holdTimer;
 
         /// <summary>
-        /// 開始前：一移動（搖桿或真的走路）就開始。進場先記下頭的位置，頭在水平方向離開超過 moveStartDistance，
-        /// 就用這一刻的姿勢校正並出發。也可以按 A／Enter 直接開始。
+        /// 開始前：轉身從供桌拿起兩根蠟燭（按住握把鍵），兩隻手都拿穩一下子就用這時的姿勢校正並出發。
         /// </summary>
         void UpdateCalibration()
         {
             CalibrationHint = "";
-            if (posture.head == null) return;
-            bool pressed = calibrateAction.WasPressedThisFrame();
-            Vector3 head = posture.head.position;
-            moveWait += Time.deltaTime;
-            if (moveWait < moveStartDelay)
+            holdTimer = Candle.BothHeld ? holdTimer + Time.deltaTime : 0f;
+            if (holdTimer >= bothHeldDelay)
             {
-                moveBaseHead = head;
-                if (!pressed) return;
-            }
-            Vector3 d = head - moveBaseHead; d.y = 0f;
-            if (pressed || d.magnitude > moveStartDistance)
-            {
+                holdTimer = 0f;
                 posture.Calibrate();
                 StartRun();
             }
@@ -213,8 +201,8 @@ namespace ForestLantern
 
         void StartRun()
         {
-            leftCandle.ResetCandle();
-            rightCandle.ResetCandle();
+            leftCandle.ResetCandle(false);
+            rightCandle.ResetCandle(false);
             RunTime = 0f;
             CurrentState = State.Walking;
             audioSource.PlayOneShot(chimeStart);
@@ -232,7 +220,8 @@ namespace ForestLantern
             var w = Wind.Instance;
             bool gust = w != null && w.CurrentPhase == Wind.Phase.Gust && w.WalkingInGust > 0f;
             string side = SidePosture.SideLabel(c.side);
-            FailReason = gust ? "起風時還在走，燭火被吹熄了。\n下次看到「起風了」就停下來站穩。"
+            FailReason = c.DroppedOut ? side + "手的蠟燭掉了。\n握把鍵要一直按著，蠟燭才不會掉。"
+                : gust ? "起風時還在走，燭火被吹熄了。\n下次看到「起風了」就停下來站穩。"
                 : side + "邊的燭火熄了。\n" + side + "肩放鬆往下、身體站直，再慢慢走一次。";
             Haptics.PulseBoth(0.4f, 0.2f);
         }
@@ -411,7 +400,7 @@ namespace ForestLantern
             if (tutorial != null) tutorial.ResetBoard();
             leftCandle.ResetCandle();
             rightCandle.ResetCandle();
-            RunTime = 0f; moveWait = 0f; Flowers = 0; Feedback = Progress = ""; FailReason = ""; FailedCandle = null;
+            RunTime = 0f; holdTimer = 0f; Flowers = 0; Feedback = Progress = ""; FailReason = ""; FailedCandle = null;
             CurrentState = State.Calibrating;
             SetLocomotion(true);
             LockMovement(false);

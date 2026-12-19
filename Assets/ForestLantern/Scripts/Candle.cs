@@ -1,4 +1,6 @@
+using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.XR;
 
 namespace ForestLantern
@@ -6,6 +8,8 @@ namespace ForestLantern
     /// <summary>
     /// 一隻手上的蠟燭。只看這一側的代償：這側聳肩或歪身，這側的火苗就晃；代償太久，火會慢慢變小然後熄掉。
     /// 姿勢回正一下子，森林裡的螢火會幫你把燈重新點起來（不罰、不重來，治癒系）。
+    /// 一開始放在起點身後的供桌上：按住握把鍵拿起來，放開就會掉；走路途中掉到地上，燭火熄滅、算失敗。
+    /// 電腦測試（沒戴頭顯）按 G 一次拿起／放下兩根。
     /// </summary>
     public class Candle : MonoBehaviour
     {
@@ -55,6 +59,17 @@ namespace ForestLantern
         public float RelightProgress { get; private set; }
         /// <summary>這一趟火力最低到多少（評分用）。</summary>
         public float MinLife { get; private set; } = 1f;
+
+        public enum HoldState { Resting, Held, Falling, Dropped }
+        [Header("拿取")]
+        [Tooltip("手把離蠟燭握柄多近（公尺）按握把鍵就能拿起")]
+        public float grabRadius = 0.18f;
+        [Tooltip("開始前掉了，幾秒後回到桌上")]
+        public float returnDelay = 1f;
+        public HoldState Hold { get; private set; } = HoldState.Resting;
+        public bool Held => Hold == HoldState.Held;
+        /// <summary>走路途中掉到地上（失敗原因用）。</summary>
+        public bool DroppedOut { get; private set; }
         /// <summary>手腕歪掉超過容許角度多少（0 = 沒歪），和蠟燭現在的「上方」方向，給提示箭頭用。</summary>
         public float TiltExcess { get; private set; }
         public Vector3 TiltUp { get; private set; } = Vector3.up;
@@ -81,6 +96,143 @@ namespace ForestLantern
         static readonly Color warm = new Color(1f, 0.62f, 0.22f);
         static readonly Color hot = new Color(1f, 0.95f, 0.75f);
 
+        static readonly List<Candle> all = new List<Candle>();
+        static InputAction gripLeft, gripRight, pcGrab;
+        static int inputFrame = -1;
+        SidePosture.Side homeSide;
+        Vector3 restPos, fallVel, fallStart;
+        Quaternion restRot, fallStartRot, lieRot;
+        float groundY, droppedTimer;
+
+        void Awake()
+        {
+            restPos = transform.position;
+            restRot = transform.rotation;
+            homeSide = side;
+            if (gripLeft == null)
+            {
+                gripLeft = new InputAction("GripLeft", InputActionType.Button, "<XRController>{LeftHand}/{GripButton}");
+                gripRight = new InputAction("GripRight", InputActionType.Button, "<XRController>{RightHand}/{GripButton}");
+                pcGrab = new InputAction("PcGrab", InputActionType.Button, "<Keyboard>/g");
+            }
+            gripLeft.Enable(); gripRight.Enable(); pcGrab.Enable();
+        }
+
+        void OnEnable() { if (!all.Contains(this)) all.Add(this); }
+        void OnDisable() { all.Remove(this); }
+
+        /// <summary>這隻手現在拿著哪根蠟燭（沒有就回傳 null）。</summary>
+        public static Candle HeldBy(SidePosture.Side s)
+        {
+            foreach (var c in all) if (c != null && c.Held && c.side == s) return c;
+            return null;
+        }
+
+        /// <summary>兩隻手都拿著蠟燭。</summary>
+        public static bool BothHeld => HeldBy(SidePosture.Side.Left) != null && HeldBy(SidePosture.Side.Right) != null;
+
+        /// <summary>每個畫面只處理一次：握把鍵拿起／放開，電腦測試按 G。</summary>
+        static void ProcessInput(SidePosture posture)
+        {
+            if (inputFrame == Time.frameCount || posture == null) return;
+            inputFrame = Time.frameCount;
+            if (!SidePosture.HeadsetActive)
+            {
+                if (pcGrab.WasPressedThisFrame())
+                {
+                    bool anyFree = false;
+                    foreach (var c in all) if (!c.Held) anyFree = true;
+                    foreach (var c in all)
+                    {
+                        if (anyFree) { if (!c.Held) c.Grab(c.homeSide); }
+                        else c.Release();
+                    }
+                }
+                return;
+            }
+            for (int i = 0; i < 2; i++)
+            {
+                var s = (SidePosture.Side)i;
+                bool down = (i == 0 ? gripLeft : gripRight).IsPressed();
+                var held = HeldBy(s);
+                if (held != null && !down) { held.Release(); continue; }
+                if (held != null || !down || !posture.HandsLive) continue;
+                Vector3 hp = posture.HandPos(s);
+                Candle best = null; float bestD = float.MaxValue;
+                foreach (var c in all)
+                {
+                    if (c.Held || c.Hold == HoldState.Falling) continue;
+                    float d = Vector3.Distance(hp, c.transform.position - c.transform.up * 0.05f);
+                    if (d < c.grabRadius && d < bestD) { best = c; bestD = d; }
+                }
+                if (best != null) best.Grab(s);
+            }
+        }
+
+        void Grab(SidePosture.Side s)
+        {
+            side = s;
+            Hold = HoldState.Held;
+            DroppedOut = false;
+            settleFrames = 3;
+            Pulse(0.25f, 0.06f);
+        }
+
+        void Release()
+        {
+            if (!Held) return;
+            Hold = HoldState.Falling;
+            fallVel = Vector3.ClampMagnitude(lastVel, 2.5f);
+            fallStart = transform.position;
+            fallStartRot = transform.rotation;
+            Vector3 flat = Vector3.ProjectOnPlane(fallVel, Vector3.up);
+            if (flat.sqrMagnitude < 0.01f) flat = Vector3.ProjectOnPlane(transform.forward, Vector3.up);
+            if (flat.sqrMagnitude < 0.01f) flat = Vector3.forward;
+            lieRot = Quaternion.LookRotation(Vector3.down, flat.normalized);
+            groundY = FindGround(transform.position);
+            Pulse(0.15f, 0.05f);
+        }
+
+        float FindGround(Vector3 from)
+        {
+            float best = float.NegativeInfinity;
+            foreach (var h in Physics.RaycastAll(from + Vector3.up * 0.02f, Vector3.down, 5f, ~0, QueryTriggerInteraction.Ignore))
+            {
+                if (h.collider is CharacterController) continue;
+                if (h.point.y > best) best = h.point.y;
+            }
+            if (!float.IsNegativeInfinity(best)) return best;
+            var g = LanternGame.Instance;
+            return g != null && g.origin != null ? g.origin.transform.position.y : 0f;
+        }
+
+        void ReturnToTable()
+        {
+            Hold = HoldState.Resting;
+            side = homeSide;
+            transform.SetPositionAndRotation(restPos, restRot);
+            lastPos = restPos; lastVel = Vector3.zero; settleFrames = 3;
+            angle = velocity = Vector2.zero;
+            if (!Lit) { Lit = true; SetFlameVisible(true); }
+            Life = 1f;
+            if (relightSparkles != null) relightSparkles.Play();
+        }
+
+        /// <summary>落地：走路途中就熄掉、判定失敗；還沒出發就過一下回到桌上。</summary>
+        void OnLanded()
+        {
+            Hold = HoldState.Dropped;
+            droppedTimer = 0f;
+            Pulse(0.5f, 0.15f);
+            if (Playing && Lit)
+            {
+                Life = 0f; Lit = false; Extinguishes++; DroppedOut = true;
+                SetFlameVisible(false);
+                if (smoke != null) smoke.Play();
+                LanternGame.Instance?.OnCandleOut(this);
+            }
+        }
+
         void Start()
         {
             mpb = new MaterialPropertyBlock();
@@ -93,8 +245,11 @@ namespace ForestLantern
             arrow.candle = this;
         }
 
-        public void ResetCandle()
+        /// <summary>重新開始：toTable = true 時蠟燭回到桌上（重來），false 時留在手上（出發）。</summary>
+        public void ResetCandle(bool toTable = true)
         {
+            if (toTable) { Hold = HoldState.Resting; side = homeSide; }
+            DroppedOut = false;
             Place();
             Life = 1f; MinLife = 1f; Lit = true; angle = velocity = Vector2.zero;
             lastPos = transform.position; lastVel = Vector3.zero; settleFrames = 3;
@@ -110,6 +265,13 @@ namespace ForestLantern
             if (posture == null) return;
             float rawDt = Mathf.Max(Time.deltaTime, 1e-4f);
             float dt = Mathf.Min(rawDt, 0.1f);
+            ProcessInput(posture);
+            if (Hold == HoldState.Dropped)
+            {
+                droppedTimer += dt;
+                var gs = LanternGame.Instance != null ? LanternGame.Instance.CurrentState : LanternGame.State.Calibrating;
+                if (gs == LanternGame.State.Calibrating && droppedTimer >= returnDelay) ReturnToTable();
+            }
             Quaternion tilt = Place();
 
             // 手的加速度
@@ -145,7 +307,7 @@ namespace ForestLantern
             angle = Vector2.ClampMagnitude(angle, maxSway);
             Sway = angle.magnitude / maxSway;
 
-            if (Playing) UpdateLife(dt, comp, gustWalk, tiltExcess);
+            if (Playing && Held) UpdateLife(dt, comp, gustWalk, tiltExcess);
             UpdateVisual(dt, comp);
         }
 
@@ -256,6 +418,32 @@ namespace ForestLantern
         /// <summary>把蠟燭放到手上，回傳手腕相對校正時的傾斜。</summary>
         Quaternion Place()
         {
+            switch (Hold)
+            {
+                case HoldState.Resting:
+                    transform.SetPositionAndRotation(restPos, restRot);
+                    return Quaternion.identity;
+                case HoldState.Dropped:
+                    return Quaternion.identity;
+                case HoldState.Falling:
+                {
+                    float dt = Mathf.Min(Time.deltaTime, 0.05f);
+                    fallVel += Physics.gravity * dt;
+                    Vector3 pos = transform.position + fallVel * dt;
+                    float lieY = groundY + 0.05f;
+                    float total = Mathf.Max(0.05f, fallStart.y - lieY);
+                    float k = Mathf.Clamp01((fallStart.y - pos.y) / total);
+                    Quaternion rot = Quaternion.Slerp(fallStartRot, lieRot, k);
+                    if (pos.y <= lieY)
+                    {
+                        pos.y = lieY;
+                        transform.SetPositionAndRotation(pos, lieRot);
+                        OnLanded();
+                    }
+                    else transform.SetPositionAndRotation(pos, rot);
+                    return Quaternion.identity;
+                }
+            }
             var p = posture;
             if (p.HandsTracked)
             {
