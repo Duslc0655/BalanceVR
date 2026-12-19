@@ -42,3 +42,6 @@ crashlytics-build.properties
 /[Aa]ssets/[Ss]treamingAssets/aa/*
 .DS_Store
 Thumbs.db
+
+# Blender 備份檔
+*.blend1

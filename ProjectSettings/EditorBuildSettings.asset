@@ -6,6 +6,15 @@ EditorBuildSettings:
   serializedVersion: 2
   m_Scenes:
   - enabled: 1
+    path: Assets/ForestLantern/Scenes/Level1_Sando.unity
+    guid: a42499fae793a094b9106481aad01ca0
+  - enabled: 1
+    path: Assets/ForestLantern/Scenes/Level2_Breeze.unity
+    guid: 382580f6432ccf84393fab658a88c70b
+  - enabled: 1
+    path: Assets/ForestLantern/Scenes/Level3_Gust.unity
+    guid: eef66df38c09d3f4f8a09211b117daf8
+  - enabled: 1
     path: Assets/Scenes/SampleScene.unity
     guid: 13f6f87036926f94ab0417ca1b31725c
   - enabled: 0
