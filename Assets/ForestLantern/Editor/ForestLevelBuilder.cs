@@ -9,7 +9,7 @@ using UnityEngine.Rendering;
 namespace ForestLantern.EditorTools
 {
     /// <summary>
-    /// 選單「點燈人 > 建立第一關（黃昏・參道）」：一鍵產生可玩的日系治癒風第一關。
+    /// 產生點燈人三關場景的工具（不放在選單裡，場景已經存成檔案；要重建時從程式呼叫 BuildAll()）。
     /// 鳥居 → 石燈籠參道（櫻花、杉樹、螢火蟲、夕陽）→ 終點石燈籠與小神社。沒有風。
     /// batchmode：Unity.exe -batchmode -executeMethod ForestLantern.EditorTools.ForestLevelBuilder.BuildLevel1FromCommandLine
     /// </summary>
@@ -31,7 +31,6 @@ namespace ForestLantern.EditorTools
         static readonly Dictionary<string, Material> mats = new Dictionary<string, Material>();
         static Mesh cube, quad, blob;
 
-        [MenuItem("點燈人/建立第一關（無風・直線）", priority = 0)]
         static void MenuLevel1()
         {
             if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
@@ -233,13 +232,10 @@ namespace ForestLantern.EditorTools
         static Vector3 FollowOffset(int slot) =>
             slot == 0 ? new Vector3(-0.75f, 0f, 1.5f) : slot == 1 ? new Vector3(0.75f, 0f, 1.5f) : new Vector3(-0.85f, 0f, 3.0f);
 
-        [MenuItem("點燈人/建立第二關（起風・L 型）", priority = 1)]
         static void MenuLevel2() { if (EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) BuildLevel2(); }
 
-        [MenuItem("點燈人/建立第三關（大風・L 加圓弧）", priority = 2)]
         static void MenuLevel3() { if (EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) BuildLevel3(); }
 
-        [MenuItem("點燈人/建立全部三關", priority = 10)]
         static void MenuAll() { if (EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) BuildAll(); }
 
         public static bool BuildLevel1() => BuildLevel(Level1Def(), 0);

@@ -7,7 +7,7 @@ using UnityEngine;
 namespace ForestLantern.EditorTools
 {
     /// <summary>
-    /// 選單「點燈人 > 打包 APK（Quest）」：只打包點燈人的三關，輸出到桌面的 DianDengRen.apk。
+    /// 選單「打包APK > 打包 Quest APK」：只打包點燈人的三關，輸出到桌面的 DianDengRen.apk。
     /// 打包時暫時把 App 名稱設成「點燈人」、套件 ID 設成固定的 com.umian.diandengren（之後更新才能直接覆蓋安裝），
     /// 打包完還原專案原本的設定，不影響同一個專案裡的其他遊戲。每次打包版本號自動 +1。
     /// </summary>
@@ -27,7 +27,7 @@ namespace ForestLantern.EditorTools
         public static string OutputPath =>
             Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.DesktopDirectory), "DianDengRen.apk");
 
-        [MenuItem("點燈人/打包 APK（Quest）", priority = 30)]
+        [MenuItem("打包APK/打包 Quest APK", priority = 0)]
         static void Menu()
         {
             string result = Build();
@@ -41,7 +41,7 @@ namespace ForestLantern.EditorTools
                 return "這台電腦的 Unity 還沒安裝 Android Build Support。請在 Unity Hub 的 Installs 裡，替 6000.3.7f1 加裝 Android Build Support（含 OpenJDK、Android SDK & NDK）後再試。";
 
             foreach (var s in Scenes)
-                if (!File.Exists(s)) return "找不到場景 " + s + "，請先執行「點燈人 > 建立全部三關」。";
+                if (!File.Exists(s)) return "找不到場景 " + s + "，場景檔可能沒有 Pull 下來。";
 
             if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.Android &&
                 !EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.Android, BuildTarget.Android))
