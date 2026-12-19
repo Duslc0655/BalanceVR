@@ -52,7 +52,7 @@ namespace ForestLantern
                 if (font != null)
                 {
                     text.font = font;
-                    text.GetComponent<MeshRenderer>().sharedMaterial = font.material;
+                    text.GetComponent<MeshRenderer>().sharedMaterial = TextDepth.For(font);
                 }
             }
             if (text != null) textBaseScale = text.transform.localScale;

@@ -80,6 +80,7 @@ namespace ForestLantern
         public int Extinguishes { get; private set; }
         public int Episodes { get; private set; }
         public float CompSeconds { get; private set; }
+        /// <summary>手臂高度不對（太低、太高或兩邊不一樣高）的秒數。</summary>
         public float ShrugSeconds { get; private set; }
         public float LeanSeconds { get; private set; }
         public float BendSeconds { get; private set; }
@@ -100,15 +101,34 @@ namespace ForestLantern
         static InputAction gripLeft, gripRight, pcGrab;
         static int inputFrame = -1;
         SidePosture.Side homeSide;
-        Vector3 restPos, fallVel, fallStart;
-        Quaternion restRot, fallStartRot, lieRot;
-        float groundY, droppedTimer;
+        Vector3 restPos;
+        Quaternion restRot;
+        float droppedTimer;
+        Rigidbody body;
+        Collider bodyCollider;
+        /// <summary>熄掉那一刻是哪一種姿勢問題（失敗原因用）。</summary>
+        public SidePosture.Kind OutKind { get; private set; }
 
         void Awake()
         {
             restPos = transform.position;
             restRot = transform.rotation;
             homeSide = side;
+            // 掉落用的物理：拿著或放在桌上時不動（kinematic、碰撞關掉），放手才交給物理引擎
+            body = gameObject.AddComponent<Rigidbody>();
+            body.mass = 0.3f;
+            body.linearDamping = 0.1f;
+            body.angularDamping = 0.3f;
+            body.interpolation = RigidbodyInterpolation.Interpolate;
+            body.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
+            body.isKinematic = true;
+            var cap = gameObject.AddComponent<CapsuleCollider>();
+            cap.direction = 1;
+            cap.center = new Vector3(0f, 0.01f, 0f);
+            cap.height = 0.23f;
+            cap.radius = 0.03f;
+            bodyCollider = cap;
+            bodyCollider.enabled = false;
             if (gripLeft == null)
             {
                 gripLeft = new InputAction("GripLeft", InputActionType.Button, "<XRController>{LeftHand}/{GripButton}");
@@ -171,6 +191,7 @@ namespace ForestLantern
 
         void Grab(SidePosture.Side s)
         {
+            Freeze();
             side = s;
             Hold = HoldState.Held;
             DroppedOut = false;
@@ -182,32 +203,34 @@ namespace ForestLantern
         {
             if (!Held) return;
             Hold = HoldState.Falling;
-            fallVel = Vector3.ClampMagnitude(lastVel, 2.5f);
-            fallStart = transform.position;
-            fallStartRot = transform.rotation;
-            Vector3 flat = Vector3.ProjectOnPlane(fallVel, Vector3.up);
-            if (flat.sqrMagnitude < 0.01f) flat = Vector3.ProjectOnPlane(transform.forward, Vector3.up);
-            if (flat.sqrMagnitude < 0.01f) flat = Vector3.forward;
-            lieRot = Quaternion.LookRotation(Vector3.down, flat.normalized);
-            groundY = FindGround(transform.position);
+            bodyCollider.enabled = true;
+            var cc = LanternGame.Instance != null && LanternGame.Instance.origin != null ? LanternGame.Instance.origin.GetComponent<CharacterController>() : null;
+            if (cc != null) Physics.IgnoreCollision(bodyCollider, cc);
+            body.isKinematic = false;
+            body.linearVelocity = Vector3.ClampMagnitude(lastVel, 2.5f);
+            body.angularVelocity = Random.onUnitSphere * 2f;
             Pulse(0.15f, 0.05f);
         }
 
-        float FindGround(Vector3 from)
+        void OnCollisionEnter(Collision c)
         {
-            float best = float.NegativeInfinity;
-            foreach (var h in Physics.RaycastAll(from + Vector3.up * 0.02f, Vector3.down, 5f, ~0, QueryTriggerInteraction.Ignore))
+            if (Hold == HoldState.Falling) OnLanded();
+        }
+
+        void Freeze()
+        {
+            if (!body.isKinematic)
             {
-                if (h.collider is CharacterController) continue;
-                if (h.point.y > best) best = h.point.y;
+                body.linearVelocity = Vector3.zero;
+                body.angularVelocity = Vector3.zero;
             }
-            if (!float.IsNegativeInfinity(best)) return best;
-            var g = LanternGame.Instance;
-            return g != null && g.origin != null ? g.origin.transform.position.y : 0f;
+            body.isKinematic = true;
+            bodyCollider.enabled = false;
         }
 
         void ReturnToTable()
         {
+            Freeze();
             Hold = HoldState.Resting;
             side = homeSide;
             transform.SetPositionAndRotation(restPos, restRot);
@@ -226,7 +249,7 @@ namespace ForestLantern
             Pulse(0.5f, 0.15f);
             if (Playing && Lit)
             {
-                Life = 0f; Lit = false; Extinguishes++; DroppedOut = true;
+                Life = 0f; Lit = false; Extinguishes++; DroppedOut = true; OutKind = SidePosture.Kind.None;
                 SetFlameVisible(false);
                 if (smoke != null) smoke.Play();
                 LanternGame.Instance?.OnCandleOut(this);
@@ -243,12 +266,13 @@ namespace ForestLantern
             lastPos = transform.position;
             var arrow = new GameObject(name + "_BalanceArrow").AddComponent<BalanceArrow>();
             arrow.candle = this;
+            CandleThread.Ensure();
         }
 
         /// <summary>重新開始：toTable = true 時蠟燭回到桌上（重來），false 時留在手上（出發）。</summary>
         public void ResetCandle(bool toTable = true)
         {
-            if (toTable) { Hold = HoldState.Resting; side = homeSide; }
+            if (toTable) { if (body != null) Freeze(); Hold = HoldState.Resting; side = homeSide; }
             DroppedOut = false;
             Place();
             Life = 1f; MinLife = 1f; Lit = true; angle = velocity = Vector2.zero;
@@ -266,12 +290,14 @@ namespace ForestLantern
             float rawDt = Mathf.Max(Time.deltaTime, 1e-4f);
             float dt = Mathf.Min(rawDt, 0.1f);
             ProcessInput(posture);
-            if (Hold == HoldState.Dropped)
+            if (Hold == HoldState.Dropped || Hold == HoldState.Falling)
             {
                 droppedTimer += dt;
                 var gs = LanternGame.Instance != null ? LanternGame.Instance.CurrentState : LanternGame.State.Calibrating;
-                if (gs == LanternGame.State.Calibrating && droppedTimer >= returnDelay) ReturnToTable();
+                // 還沒出發：落地一下子（或掉了太久）就回到桌上
+                if (gs == LanternGame.State.Calibrating && droppedTimer >= (Hold == HoldState.Dropped ? returnDelay : 3f)) ReturnToTable();
             }
+            else droppedTimer = 0f;
             Quaternion tilt = Place();
 
             // 手的加速度
@@ -319,6 +345,9 @@ namespace ForestLantern
                 CompSeconds += dt;
                 switch (posture.KindOf(side))
                 {
+                    case SidePosture.Kind.Low:
+                    case SidePosture.Kind.High:
+                    case SidePosture.Kind.Uneven:
                     case SidePosture.Kind.Shrug: ShrugSeconds += dt; break;
                     case SidePosture.Kind.Lean: LeanSeconds += dt; break;
                     case SidePosture.Kind.Bend: BendSeconds += dt; break;
@@ -352,6 +381,7 @@ namespace ForestLantern
 
                 if (Life <= 0f)
                 {
+                    OutKind = posture.KindOf(side);
                     Life = 0f; Lit = false; Extinguishes++; relightTimer = 0f;
                     SetFlameVisible(false);
                     if (smoke != null) smoke.Play();
@@ -426,23 +456,7 @@ namespace ForestLantern
                 case HoldState.Dropped:
                     return Quaternion.identity;
                 case HoldState.Falling:
-                {
-                    float dt = Mathf.Min(Time.deltaTime, 0.05f);
-                    fallVel += Physics.gravity * dt;
-                    Vector3 pos = transform.position + fallVel * dt;
-                    float lieY = groundY + 0.05f;
-                    float total = Mathf.Max(0.05f, fallStart.y - lieY);
-                    float k = Mathf.Clamp01((fallStart.y - pos.y) / total);
-                    Quaternion rot = Quaternion.Slerp(fallStartRot, lieRot, k);
-                    if (pos.y <= lieY)
-                    {
-                        pos.y = lieY;
-                        transform.SetPositionAndRotation(pos, lieRot);
-                        OnLanded();
-                    }
-                    else transform.SetPositionAndRotation(pos, rot);
                     return Quaternion.identity;
-                }
             }
             var p = posture;
             if (p.HandsTracked)

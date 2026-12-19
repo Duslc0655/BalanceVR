@@ -37,7 +37,7 @@ namespace ForestLantern
             {
                 if (t == null || font == null) continue;
                 t.font = font;
-                t.GetComponent<MeshRenderer>().sharedMaterial = font.material;
+                t.GetComponent<MeshRenderer>().sharedMaterial = TextDepth.For(font);
             }
         }
 
@@ -49,7 +49,7 @@ namespace ForestLantern
 
             bool headset = SidePosture.HeadsetActive;
             string st;
-            if (game.CurrentState == LanternGame.State.Calibrating) st = "拿起身後的兩根蠟燭開始";
+            if (game.CurrentState == LanternGame.State.Calibrating) st = Candle.BothHeld ? "兩手抬到肩膀高度開始" : "拿起身後的兩根蠟燭開始";
             else st = "往左轉，沿著道路走";
 
             if (controls != null && lastHeadset != headset)
@@ -57,7 +57,7 @@ namespace ForestLantern
                 lastHeadset = headset;
                 controlsBase = headset
                     ? "握把鍵　按住拿蠟燭\n左搖桿　走路\n右搖桿　轉向\nB　重來"
-                    : "G　拿起／放下蠟燭\nWASD　走路\nBackspace　重來\nF1～F5　模擬代償";
+                    : "G　拿起／放下蠟燭\nWASD　走路\nBackspace　重來\nF1／F2　左／右手太低\nF6／F7　左／右手太高";
                 if (!string.IsNullOrEmpty(hint)) controlsBase += "\n" + hint;
                 fitFrames = 0;
             }

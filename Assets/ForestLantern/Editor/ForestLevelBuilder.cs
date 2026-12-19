@@ -510,6 +510,8 @@ namespace ForestLantern.EditorTools
             var left = BuildCandle(player, "Candle_Left", SidePosture.Side.Left, posture);
             var right = BuildCandle(player, "Candle_Right", SidePosture.Side.Right, posture);
             BuildHands(player, posture);
+            BuildGripHint(env, left);
+            BuildGripHint(env, right);
 
             var game = new GameObject("LanternGame").AddComponent<LanternGame>();
             game.levelNumber = def.number;
@@ -659,6 +661,17 @@ namespace ForestLantern.EditorTools
             Box("Rail", root, new Vector3(0f, 0.12f, 0.24f), new Vector3(0.3f, 0.03f, 0.03f), wood, false);
         }
 
+        /// <summary>第一次拿蠟燭的教學：玩家走近時，蠟燭上方浮出「按住握把鍵」的 2D 動態圖示。</summary>
+        static void BuildGripHint(Transform parent, Candle candle)
+        {
+            var go = new GameObject(candle.side == SidePosture.Side.Left ? "GripHint_Left" : "GripHint_Right", typeof(RectTransform));
+            go.transform.SetParent(parent, false);
+            go.transform.position = candle.transform.position;
+            var h = go.AddComponent<GripHint>();
+            h.candle = candle;
+            h.side = candle.side;
+        }
+
         const string HandModelLeft = "Assets/Samples/XR Hands/1.8.1/HandVisualizer/Models/LeftHand.fbx";
         const string HandModelRight = "Assets/Samples/XR Hands/1.8.1/HandVisualizer/Models/RightHand.fbx";
 
@@ -771,7 +784,7 @@ namespace ForestLantern.EditorTools
                 "<color=#9e2e1f><size=54>" + titleText + "</size></color>\n拿起蠟燭\n召集夥伴\n前往神龕");
             tb.body = null;
 
-            // 旁邊的小石頭：操作方式＋開始倒數
+            // 旁邊的小石頭（只當造景）
             var small = new GameObject("ControlsRock").transform;
             small.SetParent(root, false);
             small.localPosition = new Vector3(2.35f, 0f, -0.35f);
@@ -780,14 +793,8 @@ namespace ForestLantern.EditorTools
             Shape(small, "Rock", rb, rock, new Vector3(0f, 0.6f, 0.25f), new Vector3(1.35f, 1.2f, 0.8f), true);
             Shape(small, "Face", rb, Toon("RockFace", new Color(0.66f, 0.67f, 0.7f), 0f, new Color(0.06f, 0.06f, 0.08f), 0.2f), new Vector3(0f, 0.62f, -0.08f), new Vector3(1.15f, 0.95f, 0.2f));
             Shape(small, "Moss", rb, moss, new Vector3(0.2f, 1.17f, 0.3f), new Vector3(0.6f, 0.15f, 0.4f));
-            var cFace = new GameObject("ControlsFace").transform;
-            cFace.SetParent(small, false);
-            cFace.localPosition = new Vector3(0f, 0.62f, -0.2f);
-            var cBlock = new GameObject("ControlsBlock").transform;
-            cBlock.SetParent(cFace, false);
-            tb.controlsBlock = cBlock;
-            tb.controlsArea = new Vector2(0.75f, 0.55f);
-            tb.controls = Txt(cBlock, "Controls", 52, ink, "");
+            // 小石頭不寫字了：怎麼拿蠟燭改由蠟燭上方的手把動態提示教
+            tb.controls = null;
             tb.status = null;
             tb.hint = hint;
             // 石頭前的小燈，讓字在夜裡看得清楚

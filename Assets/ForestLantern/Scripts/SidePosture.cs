@@ -6,25 +6,36 @@ using XRControllerDevice = UnityEngine.InputSystem.XR.XRController;
 namespace ForestLantern
 {
     /// <summary>
-    /// 左右分開偵測代償。Quest 3S 只有頭顯和兩隻手把，所以：
-    ///   某側聳肩 = 那隻手相對頭部上升（肩膀往耳朵提）
-    ///   某側歪身 = 頭往那側偏移，或頭往那側側傾
-    ///   前彎     = 頭往前靠近蠟燭（兩側都算）
-    /// 校正那一刻的姿勢當作「正確姿勢」，之後只看偏離多少，所以身高、手長、站姿或坐姿都適用。
+    /// 肩膀復健的姿勢判定（左右分開）。Quest 3S 只有頭顯和兩隻手把，所以：
+    ///   手臂高度 = 把蠟燭抬到「眼睛高度往下 targetBelowEye」（約肩膀高度）並保持住，太低或太高都算偏離
+    ///   兩邊一樣高 = 左右手高度差超過 unevenTolerance，離目標比較遠的那隻手要修正
+    /// 頭只影響視角：轉頭、低頭、歪頭都不會扣火力。目標高度用這一關看過的「最高眼睛高度」（站直時的身高）
+    /// 往下 targetBelowEye 算，低頭看蠟燭也不會讓目標跟著往下跑。
+    /// （歪身、前彎的偵測靠頭的位置，依需求已不計入代償，只保留數值給之後參考。）
     /// </summary>
     public class SidePosture : MonoBehaviour
     {
         public enum Side { Left = 0, Right = 1 }
-        public enum Kind { None, Shrug, Lean, Bend }
+        public enum Kind { None, Shrug, Lean, Bend, Low, High, Uneven }
 
         [Header("追蹤點（留空會自動在 XR Origin 裡找）")]
         public Transform head;
         public Transform leftHand;
         public Transform rightHand;
 
-        [Header("門檻（治療師可依患者調整，單位：公尺／度）")]
-        [Tooltip("某隻手相對頭部上升多少算那側聳肩")]
-        public float shrugThreshold = 0.05f;
+        [Header("手臂高度（治療師可依患者調整，單位：公尺）")]
+        [Tooltip("目標手部高度：眼睛高度往下多少（0.25 約等於肩膀高度，手臂往前平舉）")]
+        public float targetBelowEye = 0.25f;
+        [Tooltip("手偏離目標高度多少算「到門檻」（低於門檻 deadZone 比例內不扣火）")]
+        public float heightTolerance = 0.12f;
+        [Tooltip("左右手高度差多少算「到門檻」")]
+        public float unevenTolerance = 0.08f;
+
+        [Header("身體門檻（單位：公尺／度）")]
+        [Tooltip("上半身追蹤：肩膀比出發時抬高多少算聳肩（公尺）")]
+        public float shrugThreshold = 0.035f;
+        [Tooltip("有 Quest 上半身追蹤時，直接用肩膀高度判斷聳肩；沒有就只用手把高度")]
+        public bool useBodyTracking = true;
         [Tooltip("頭往某側偏移多少算歪向那側")]
         public float leanThreshold = 0.07f;
         [Tooltip("頭往某側側傾幾度也算歪向那側")]
@@ -39,13 +50,15 @@ namespace ForestLantern
         public float trackingLossGrace = 0.5f;
 
         [Header("鍵盤測試（沒戴頭顯時）")]
-        [Tooltip("按住 F1 左聳肩、F2 右聳肩、F3 往左歪、F4 往右歪、F5 前彎")]
+        [Tooltip("電腦上兩手預設在目標高度。按住 F1 左手放太低、F2 右手放太低、F6 左手抬太高、F7 右手抬太高、F8／F9 左／右肩聳起來")]
         public bool keyboardSimulation = true;
 
         public bool IsCalibrated { get; private set; }
         public bool HandsTracked { get; private set; }
         public bool HandsLive { get; private set; }
         public bool SimulatingKey { get; private set; }
+        /// <summary>這一幀有用到上半身追蹤（肩膀）。</summary>
+        public bool BodyTracked { get; private set; }
 
         readonly float[] level = new float[2];
         readonly Kind[] kind = new Kind[2];
@@ -60,16 +73,36 @@ namespace ForestLantern
         public Quaternion BaseHandRot(Side s) => baseHandRot[(int)s];
         /// <summary>這側聳肩、歪身，以及前彎的偏離比例（1 = 剛好達門檻），給平衡提示箭頭用。</summary>
         public float ShrugRatio(Side s) => s == Side.Left ? sShrugL : sShrugR;
+        /// <summary>這隻手臂高度的偏離比例（1 = 剛好達門檻），和該往哪修正：+1 往上、-1 往下、0 不用動。</summary>
+        public float ArmRatio(Side s) => armRatio[(int)s];
+        public int ArmDir(Side s) => armDir[(int)s];
+        /// <summary>這隻手現在離目標高度多少（公尺，正 = 太高）。</summary>
+        public float ArmError(Side s) => armErr[(int)s];
+        /// <summary>兩手都在目標高度附近、而且一樣高（出發條件）。</summary>
+        public bool ArmsReady => armRatio[0] <= deadZone && armRatio[1] <= deadZone;
         public float LeanRatio(Side s) => s == Side.Left ? sLeanL : sLeanR;
         public float BendRatio => sBend;
 
         float baseHeadToL, baseHeadToR, baseLateral, baseForward, baseRoll;
         readonly Quaternion[] baseHandRot = { Quaternion.identity, Quaternion.identity };
         float sShrugL, sShrugR, sLeanL, sLeanR, sBend;
+        readonly float[] armRatio = new float[2];
+        readonly int[] armDir = new int[2];
+        readonly float[] armErr = new float[2];
+        readonly Kind[] armKind = new Kind[2];
+        float eyeRef = float.NegativeInfinity;
+        float baseShoulderL, baseShoulderR;
+        bool shoulderBase;
+        /// <summary>目前用來算目標高度的站姿眼睛高度（XR Origin 座標）。</summary>
+        public float StandingEye => eyeRef;
         float lostTimer;
         Transform space;
 
-        void Awake() => AutoFind();
+        void Awake()
+        {
+            AutoFind();
+            if (useBodyTracking && HeadsetActive) _ = BodyTracker.Instance;
+        }
 
         public void AutoFind()
         {
@@ -184,6 +217,8 @@ namespace ForestLantern
             UpdateTracking();
             baseRoll = HeadRoll();
             sShrugL = sShrugR = sLeanL = sLeanR = sBend = 0f;
+            shoulderBase = false;
+            CaptureShoulders();
             if (head == null) return IsCalibrated = false;
             if (HandsTracked)
             {
@@ -194,66 +229,127 @@ namespace ForestLantern
             return IsCalibrated = true;
         }
 
+        /// <summary>出發時的肩膀高度當基準（之後聳肩就是比這個高）。</summary>
+        void CaptureShoulders()
+        {
+            var bt = useBodyTracking && HeadsetActive ? BodyTracker.Instance : null;
+            if (bt == null || !bt.Valid) return;
+            baseShoulderL = bt.LeftShoulderLift;
+            baseShoulderR = bt.RightShoulderLift;
+            shoulderBase = true;
+        }
+
         void Update()
         {
             UpdateTracking();
+            float k = 1f - Mathf.Exp(-smoothing * Time.deltaTime);
+
+            // 鍵盤模擬（沒戴頭顯）
+            float kLowL = 0f, kLowR = 0f, kLean = 0f, kBend = 0f, kShrugL = 0f, kShrugR = 0f;
+            SimulatingKey = false;
+            var kb = Keyboard.current;
+            bool sim = keyboardSimulation && !HeadsetActive;
+            if (sim && kb != null)
+            {
+                if (kb.f1Key.isPressed) kLowL -= heightTolerance * 1.6f;
+                if (kb.f2Key.isPressed) kLowR -= heightTolerance * 1.6f;
+                if (kb.f6Key.isPressed) kLowL += heightTolerance * 1.6f;
+                if (kb.f7Key.isPressed) kLowR += heightTolerance * 1.6f;
+                if (kb.f3Key.isPressed) kLean -= leanThreshold * 1.6f;
+                if (kb.f4Key.isPressed) kLean += leanThreshold * 1.6f;
+                if (kb.f5Key.isPressed) kBend = bendThreshold * 1.6f;
+                if (kb.f8Key.isPressed) kShrugL = 1.6f;
+                if (kb.f9Key.isPressed) kShrugR = 1.6f;
+                SimulatingKey = Mathf.Abs(kLowL) + Mathf.Abs(kLowR) + Mathf.Abs(kLean) + kBend + kShrugL + kShrugR > 0f;
+            }
+
+            // ---- 手臂高度：不用先校正，拿起蠟燭就開始提示
+            float errL, errR;
+            if (sim || !HandsTracked || head == null)
+            {
+                // 電腦測試：兩手預設剛好在目標高度，只看按鍵
+                errL = kLowL; errR = kLowR;
+            }
+            else
+            {
+                // 站直時的眼睛高度：只會往上更新，低頭、彎腰不會讓目標往下
+                eyeRef = Mathf.Max(eyeRef, Local(head.position).y);
+                float target = eyeRef - targetBelowEye;
+                errL = handPos[0].y - target;
+                errR = handPos[1].y - target;
+            }
+            armErr[0] = Mathf.Lerp(armErr[0], errL, k);
+            armErr[1] = Mathf.Lerp(armErr[1], errR, k);
+            for (int i = 0; i < 2; i++)
+            {
+                float e = armErr[i];
+                armRatio[i] = Mathf.Abs(e) / heightTolerance;
+                armDir[i] = e < 0f ? 1 : -1;
+                armKind[i] = e < 0f ? Kind.Low : Kind.High;
+            }
+            // 兩邊不一樣高：離目標比較遠的那隻手往另一隻手的方向修正
+            float diff = armErr[0] - armErr[1];
+            float uneven = Mathf.Abs(diff) / unevenTolerance;
+            int far = Mathf.Abs(armErr[0]) >= Mathf.Abs(armErr[1]) ? 0 : 1;
+            if (uneven > armRatio[far])
+            {
+                armRatio[far] = uneven;
+                armKind[far] = Kind.Uneven;
+                armDir[far] = (far == 0 ? -diff : diff) > 0f ? 1 : -1;
+            }
+            for (int i = 0; i < 2; i++) if (armRatio[i] <= deadZone) armDir[i] = 0;
+
             if (!IsCalibrated || head == null)
             {
+                // 還沒出發：只看手臂高度（給箭頭用），不扣火
                 level[0] = level[1] = 0f; kind[0] = kind[1] = Kind.None;
                 return;
             }
 
-            // 鍵盤模擬
-            float kShrugL = 0f, kShrugR = 0f, kLean = 0f, kBend = 0f;
-            SimulatingKey = false;
-            var kb = Keyboard.current;
-            if (keyboardSimulation && !HeadsetActive && kb != null)
-            {
-                if (kb.f1Key.isPressed) kShrugL = shrugThreshold * 1.6f;
-                if (kb.f2Key.isPressed) kShrugR = shrugThreshold * 1.6f;
-                if (kb.f3Key.isPressed) kLean -= leanThreshold * 1.6f;
-                if (kb.f4Key.isPressed) kLean += leanThreshold * 1.6f;
-                if (kb.f5Key.isPressed) kBend = bendThreshold * 1.6f;
-                SimulatingKey = kShrugL + kShrugR + Mathf.Abs(kLean) + kBend > 0f;
-            }
-
+            // ---- 身體：歪身、前彎（和出發時的站姿比）
             float roll = Mathf.DeltaAngle(baseRoll, HeadRoll());
-            float shrugL, shrugR, leanL, leanR, bend;
-            if (HandsTracked)
+            float leanL, leanR, bend;
+            if (HandsTracked && !sim)
             {
                 Measure(out float hl, out float hr, out float lat, out float fw);
-                shrugL = (Mathf.Max(0f, baseHeadToL - hl) + kShrugL) / shrugThreshold;
-                shrugR = (Mathf.Max(0f, baseHeadToR - hr) + kShrugR) / shrugThreshold;
-                float dLat = lat - baseLateral + kLean;
+                float dLat = lat - baseLateral;
                 leanL = Mathf.Max(Mathf.Max(0f, -dLat) / leanThreshold, Mathf.Max(0f, -roll) / headRollThreshold);
                 leanR = Mathf.Max(Mathf.Max(0f, dLat) / leanThreshold, Mathf.Max(0f, roll) / headRollThreshold);
-                bend = (Mathf.Max(0f, baseForward - fw) + kBend) / bendThreshold;
+                bend = Mathf.Max(0f, baseForward - fw) / bendThreshold;
             }
             else
             {
-                shrugL = kShrugL / shrugThreshold;
-                shrugR = kShrugR / shrugThreshold;
                 leanL = Mathf.Max(Mathf.Max(0f, -kLean) / leanThreshold, Mathf.Max(0f, -roll) / headRollThreshold);
                 leanR = Mathf.Max(Mathf.Max(0f, kLean) / leanThreshold, Mathf.Max(0f, roll) / headRollThreshold);
                 bend = kBend / bendThreshold;
             }
 
-            float k = 1f - Mathf.Exp(-smoothing * Time.deltaTime);
-            sShrugL = Mathf.Lerp(sShrugL, shrugL, k);
-            sShrugR = Mathf.Lerp(sShrugR, shrugR, k);
             sLeanL = Mathf.Lerp(sLeanL, leanL, k);
             sLeanR = Mathf.Lerp(sLeanR, leanR, k);
             sBend = Mathf.Lerp(sBend, bend, k);
+            // ---- 聳肩：有上半身追蹤就直接看肩膀比出發時抬高多少
+            float shL = kShrugL, shR = kShrugR;
+            BodyTracked = false;
+            var bt = useBodyTracking && !sim ? BodyTracker.Instance : null;
+            if (bt != null && bt.Valid)
+            {
+                if (!shoulderBase) CaptureShoulders();
+                shL = Mathf.Max(0f, bt.LeftShoulderLift - baseShoulderL) / shrugThreshold;
+                shR = Mathf.Max(0f, bt.RightShoulderLift - baseShoulderR) / shrugThreshold;
+                BodyTracked = true;
+            }
+            sShrugL = Mathf.Lerp(sShrugL, shL, k);
+            sShrugR = Mathf.Lerp(sShrugR, shR, k);
 
-            Resolve(0, sShrugL, sLeanL, sBend);
-            Resolve(1, sShrugR, sLeanR, sBend);
+            // 頭只影響視角：歪身、前彎不計入（看手臂高度、兩邊一樣高、聳肩）
+            Resolve(0, armRatio[0], armKind[0], sShrugL);
+            Resolve(1, armRatio[1], armKind[1], sShrugR);
         }
 
-        void Resolve(int i, float shrug, float lean, float bend)
+        void Resolve(int i, float arm, Kind armK, float shrug)
         {
-            float max = shrug; Kind kd = Kind.Shrug;
-            if (lean > max) { max = lean; kd = Kind.Lean; }
-            if (bend > max) { max = bend; kd = Kind.Bend; }
+            float max = arm; Kind kd = armK;
+            if (shrug > max) { max = shrug; kd = Kind.Shrug; }
             level[i] = max <= deadZone ? 0f : (max - deadZone) / (1f - deadZone);
             kind[i] = level[i] > 0f ? kd : Kind.None;
         }
@@ -265,6 +361,9 @@ namespace ForestLantern
             switch (k)
             {
                 case Kind.Shrug: return "聳肩";
+                case Kind.Low: return "手太低";
+                case Kind.High: return "手太高";
+                case Kind.Uneven: return "兩手不一樣高";
                 case Kind.Lean: return "歪身";
                 case Kind.Bend: return "前彎";
                 default: return "穩定";

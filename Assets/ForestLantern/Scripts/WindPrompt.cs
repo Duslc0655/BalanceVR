@@ -30,7 +30,7 @@ namespace ForestLantern
                 if (font != null)
                 {
                     text.font = font;
-                    text.GetComponent<MeshRenderer>().sharedMaterial = font.material;
+                    text.GetComponent<MeshRenderer>().sharedMaterial = TextDepth.For(font);
                 }
                 textCol = text.color;
             }

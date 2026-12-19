@@ -4,19 +4,42 @@ using UnityEngine.UI;
 namespace ForestLantern
 {
     /// <summary>
-    /// 蠟燭上方的平衡提示箭頭（只有箭頭、不寫字）：這側姿勢跑掉時才淡淡出現，指向該修正的方向；擺正就消失。
-    ///   聳肩 → 往下（肩膀放下）
-    ///   歪身 → 指回身體中間
-    ///   前彎 → 往上（抬頭挺直）
-    ///   手腕歪 → 指向把蠟燭扶正的方向
+    /// 平衡提示箭頭（只有箭頭、不寫字），姿勢跑掉時才淡淡出現，修正好就消失。
+    /// 手的箭頭（每根蠟燭上方一個）：手太低 → 往上；手太高 → 往下；兩手不一樣高 → 離目標遠的那隻手往另一隻對齊。
+    ///   拿起蠟燭後、出發前就會提示，帶玩家把手抬到肩膀高度。
+    /// 身體的箭頭（視線正前方下面一個）：身體往左歪 → 指向右；往右歪 → 指向左；往前彎 → 往上（抬頭挺直）。
     /// 由 Candle 在 Start 時自動建立，不需要放進場景。
     /// </summary>
     [DefaultExecutionOrder(100)]
     public class BalanceArrow : MonoBehaviour
     {
         public Candle candle;
+        [Tooltip("勾起來 = 身體箭頭（放在視線前方），不跟蠟燭")]
+        public bool bodyArrow;
+        public SidePosture posture;
+        [Tooltip("身體箭頭離眼睛多遠、往下多少（公尺）")]
+        public float bodyDistance = 0.8f;
+        public float bodyBelowEye = 0.18f;
+
+        public static BalanceArrow Body { get; private set; }
+
+        /// <summary>每個場景建立一次身體箭頭。</summary>
+        public static void EnsureBody(SidePosture p)
+        {
+            if (Body != null || p == null) return;
+            var a = new GameObject("BodyBalanceArrow").AddComponent<BalanceArrow>();
+            a.bodyArrow = true;
+            a.posture = p;
+            a.arrowSize = 0.09f;
+            a.color = new Color(1f, 0.85f, 0.55f, 1f);
+            Body = a;
+        }
+
+        void OnDestroy() { if (Body == this) Body = null; }
         [Tooltip("箭頭在燭芯上方多高（公尺）")]
-        public float heightAboveCandle = 0.2f;
+        public float heightAboveCandle = 0.04f;
+        [Tooltip("箭頭放在蠟燭外側多遠（公尺），不擋住燭火")]
+        public float sideOffset = 0.11f;
         [Tooltip("箭頭大小（公尺）")]
         public float arrowSize = 0.07f;
         public Color color = new Color(0.62f, 0.95f, 1f, 1f);
@@ -61,7 +84,7 @@ namespace ForestLantern
 
         void LateUpdate()
         {
-            if (candle == null) { Destroy(gameObject); return; }
+            if (!bodyArrow && candle == null) { Destroy(gameObject); return; }
             if (canvas == null) return;
             if (cam == null && Camera.main != null) cam = Camera.main.transform;
             if (cam == null) return;
@@ -73,8 +96,22 @@ namespace ForestLantern
             group.alpha = alpha;
             if (alpha <= 0.001f) return;
 
-            // 放在燭火上方，面向玩家
-            Vector3 basePos = (candle.flamePivot != null ? candle.flamePivot.position : candle.transform.position) + Vector3.up * heightAboveCandle;
+            // 手的箭頭放在燭火上方；身體箭頭放在視線正前方偏下。都面向玩家
+            Vector3 basePos;
+            if (bodyArrow)
+            {
+                Vector3 f = Vector3.ProjectOnPlane(cam.forward, Vector3.up);
+                if (f.sqrMagnitude < 1e-4f) f = Vector3.forward;
+                basePos = cam.position + f.normalized * bodyDistance - Vector3.up * bodyBelowEye;
+            }
+            else
+            {
+                // 放在燭火的外側（左手蠟燭放左邊、右手放右邊），跟燭火差不多高
+                Vector3 flame = candle.flamePivot != null ? candle.flamePivot.position : candle.transform.position;
+                Vector3 camRight = Vector3.ProjectOnPlane(cam.right, Vector3.up).normalized;
+                float sx = candle.side == SidePosture.Side.Left ? -1f : 1f;
+                basePos = flame + Vector3.up * heightAboveCandle + camRight * sideOffset * sx;
+            }
             Vector3 look = basePos - cam.position;
             if (look.sqrMagnitude < 1e-4f) look = cam.forward;
             transform.SetPositionAndRotation(basePos, Quaternion.LookRotation(look, Vector3.up));
@@ -95,38 +132,37 @@ namespace ForestLantern
         {
             dir = Vector3.zero; severity = 0f;
             var game = LanternGame.Instance;
-            if (game == null || game.CurrentState != LanternGame.State.Walking) return false;
-            var p = candle.posture;
-            if (p == null || !p.IsCalibrated) return false;
-            if (!candle.Lit || !candle.Held) return false;
+            if (game == null) return false;
+            var st = game.CurrentState;
+            if (bodyArrow) return DecideBody(game, out dir, out severity);
 
-            var side = candle.side;
-            float lv = p.Level(side);
+            // 手的箭頭：拿著蠟燭時（出發前也提示），手臂高度不對才出現
+            if (st != LanternGame.State.Walking && st != LanternGame.State.Calibrating) return false;
+            var p = candle.posture;
+            if (p == null || !candle.Held || !candle.Lit) return false;
+            int d = p.ArmDir(candle.side);
+            if (d == 0) return false;
+            dir = d > 0 ? Vector3.up : Vector3.down;
+            severity = (p.ArmRatio(candle.side) - p.deadZone) / (1f - p.deadZone);
+            return true;
+        }
+
+        bool DecideBody(LanternGame game, out Vector3 dir, out float severity)
+        {
+            dir = Vector3.zero; severity = 0f;
+            var p = posture;
+            if (game.CurrentState != LanternGame.State.Walking || p == null || !p.IsCalibrated) return false;
+            float dz = p.deadZone;
+            float l = p.LeanRatio(SidePosture.Side.Left), r = p.LeanRatio(SidePosture.Side.Right), b = p.BendRatio;
             Vector3 fwd = p.BodyForward();
             Vector3 bodyRight = Vector3.Cross(Vector3.up, fwd).normalized;
-            if (lv > 0f)
-            {
-                severity = lv;
-                switch (p.KindOf(side))
-                {
-                    case SidePosture.Kind.Shrug:
-                        dir = Vector3.down; return true;
-                    case SidePosture.Kind.Lean:
-                        // 往左歪就指回右邊，往右歪就指回左邊
-                        dir = side == SidePosture.Side.Left ? bodyRight : -bodyRight; return true;
-                    case SidePosture.Kind.Bend:
-                        dir = Vector3.up; return true;
-                }
-            }
-            if (candle.TiltExcess > 0.05f)
-            {
-                // 蠟燭往哪邊倒，就指向反方向把它扶正
-                Vector3 h = Vector3.ProjectOnPlane(candle.TiltUp, Vector3.up);
-                dir = h.sqrMagnitude > 1e-4f ? -h.normalized : Vector3.up;
-                severity = candle.TiltExcess;
-                return true;
-            }
-            return false;
+            float m = Mathf.Max(l, Mathf.Max(r, b));
+            if (m <= dz) return false;
+            if (m == b) dir = Vector3.up;                 // 往前彎 → 抬頭挺直
+            else if (m == l) dir = bodyRight;             // 往左歪 → 回到右邊
+            else dir = -bodyRight;                        // 往右歪 → 回到左邊
+            severity = (m - dz) / (1f - dz);
+            return true;
         }
 
         /// <summary>程式畫一個朝右的圓角箭頭（白色本體＋深色描邊），不需要貼圖檔。</summary>
