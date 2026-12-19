@@ -58,6 +58,10 @@ namespace ForestLantern
         public Vector3 HandPos(Side s) => space != null ? space.TransformPoint(handPos[(int)s]) : handPos[(int)s];
         public Quaternion HandRot(Side s) => space != null ? space.rotation * handRot[(int)s] : handRot[(int)s];
         public Quaternion BaseHandRot(Side s) => baseHandRot[(int)s];
+        /// <summary>這側聳肩、歪身，以及前彎的偏離比例（1 = 剛好達門檻），給平衡提示箭頭用。</summary>
+        public float ShrugRatio(Side s) => s == Side.Left ? sShrugL : sShrugR;
+        public float LeanRatio(Side s) => s == Side.Left ? sLeanL : sLeanR;
+        public float BendRatio => sBend;
 
         float baseHeadToL, baseHeadToR, baseLateral, baseForward, baseRoll;
         readonly Quaternion[] baseHandRot = { Quaternion.identity, Quaternion.identity };

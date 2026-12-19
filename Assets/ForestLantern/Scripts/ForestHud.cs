@@ -25,6 +25,14 @@ namespace ForestLantern
         public float resultHeight = 0.12f;
         [Tooltip("結算頁文字放大倍率")]
         public float resultTextScale = 1.5f;
+        [Header("失敗標題圖")]
+        [Tooltip("失敗畫面上方的標題圖（「阿…你失衡了」），留空時從 Resources/FailTitle 讀取")]
+        public Texture2D failTitle;
+        [Tooltip("標題圖的寬度（公尺）")]
+        public float failTitleWidth = 0.75f;
+
+        SpriteRenderer failTitleRenderer;
+        float failTitleHeight;
 
         Vector3 textBaseScale;
         bool finishedLayout;
@@ -49,6 +57,7 @@ namespace ForestLantern
             }
             if (text != null) textBaseScale = text.transform.localScale;
             BuildButtons();
+            BuildFailTitle();
             Follow(true);
         }
 
@@ -89,7 +98,7 @@ namespace ForestLantern
                     break;
 
                 case LanternGame.State.Failed:
-                    sb.AppendLine("<b>燭火熄滅了</b>");
+                    if (failTitleRenderer == null) sb.AppendLine("<b>燭火熄滅了</b>");
                     sb.AppendLine("<size=36>" + game.FailReason + "</size>");
                     if (!string.IsNullOrEmpty(game.LitSpiritNames))
                         sb.AppendLine("<size=34><color=#b0452f>剛剛陪你的精靈</color>　" + game.LitSpiritNames + "</size>");
@@ -100,6 +109,13 @@ namespace ForestLantern
             if (frame != null) frame.enabled = showPanel && sb.Length > 0;
             FitPanel();
             UpdateButtons();
+            if (failTitleRenderer != null)
+            {
+                bool showTitle = game.CurrentState == LanternGame.State.Failed;
+                if (failTitleRenderer.gameObject.activeSelf != showTitle) failTitleRenderer.gameObject.SetActive(showTitle);
+                if (showTitle)
+                    failTitleRenderer.transform.localPosition = new Vector3(0f, panelTop + failTitleHeight * 0.5f, -0.005f);
+            }
 
             if (flowers != null)
                 for (int i = 0; i < flowers.Length; i++)
@@ -143,6 +159,20 @@ namespace ForestLantern
                 for (int i = 0; i < flowers.Length; i++)
                     if (flowers[i] != null)
                         flowers[i].transform.localPosition = new Vector3((i - (flowers.Length - 1) * 0.5f) * 0.13f, panelTop + 0.07f, 0f);
+        }
+
+        /// <summary>失敗畫面的標題圖，放在面板正上方。</summary>
+        void BuildFailTitle()
+        {
+            if (failTitle == null) failTitle = Resources.Load<Texture2D>("FailTitle");
+            if (failTitle == null) return;
+            var go = new GameObject("FailTitle");
+            go.transform.SetParent(transform, false);
+            failTitleRenderer = go.AddComponent<SpriteRenderer>();
+            float ppu = failTitle.width / Mathf.Max(0.05f, failTitleWidth);
+            failTitleRenderer.sprite = Sprite.Create(failTitle, new Rect(0f, 0f, failTitle.width, failTitle.height), new Vector2(0.5f, 0.5f), ppu);
+            failTitleHeight = failTitle.height / ppu;
+            go.SetActive(false);
         }
 
         // ---------------------------------------------------------------- 按鈕（手把射線點選，也可按 A／B）

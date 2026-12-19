@@ -49,17 +49,15 @@ namespace ForestLantern
 
             bool headset = SidePosture.HeadsetActive;
             string st;
-            if (game.CurrentState == LanternGame.State.Calibrating)
-                st = !string.IsNullOrEmpty(game.CalibrationHint) ? game.CalibrationHint
-                    : "站直不動 " + Mathf.CeilToInt((1f - game.CalibrationProgress) * game.autoCalibrateHold) + " 秒開始";
+            if (game.CurrentState == LanternGame.State.Calibrating) st = "移動開始";
             else st = "往左轉，沿著道路走";
 
             if (controls != null && lastHeadset != headset)
             {
                 lastHeadset = headset;
                 controlsBase = headset
-                    ? "左搖桿　走路\n右搖桿　轉向\nA　開始　B　重來"
-                    : "WASD　走路\nEnter　開始\nBackspace　重來\nF1～F5　模擬代償";
+                    ? "左搖桿　走路\n右搖桿　轉向\nB　重來"
+                    : "WASD　走路\nBackspace　重來\nF1～F5　模擬代償";
                 if (!string.IsNullOrEmpty(hint)) controlsBase += "\n" + hint;
                 fitFrames = 0;
             }
@@ -68,7 +66,7 @@ namespace ForestLantern
                 fitFrames++;
                 if (controls != null)
                 {
-                    controls.text = controlsBase + "\n<color=#9e2e1f>站直不動 3 秒開始</color>";   // 用最長的字排版
+                    controls.text = controlsBase + "\n<color=#9e2e1f>往左轉，沿著道路走</color>";   // 用最長的字排版
                     Fit(controlsBlock, controlsArea);
                 }
                 Fit(mainBlock, mainArea);

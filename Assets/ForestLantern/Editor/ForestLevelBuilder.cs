@@ -500,6 +500,10 @@ namespace ForestLantern.EditorTools
             posture.head = cam;
             posture.leftHand = FindDeep(rig.transform, "Left Controller");
             posture.rightHand = FindDeep(rig.transform, "Right Controller");
+            // 手把模型換成「手拿蠟燭」：把原本的手把外觀藏起來（射線保留，結算頁按鈕還要用）
+            foreach (var t in rig.GetComponentsInChildren<Transform>(true))
+                if (t.name == "Left Controller Visual" || t.name == "Right Controller Visual" || t.name == "Pinch_Pointer_LOD0")
+                    t.gameObject.SetActive(false);
 
             var probe = new GameObject("HeadProbe");
             probe.transform.SetParent(cam, false);
@@ -603,7 +607,8 @@ namespace ForestLantern.EditorTools
 
             // 手燭：淺盤 + 短握柄
             Shape(root, "Dish", LowPolyMeshes.Frustum(10, 0.045f, 0.055f, 0.012f), brass, Vector3.zero, Vector3.one);
-            Shape(root, "Stem", LowPolyMeshes.Frustum(8, 0.012f, 0.012f, 0.03f), brass, new Vector3(0f, -0.03f, 0f), Vector3.one);
+            Shape(root, "Stem", LowPolyMeshes.Frustum(8, 0.012f, 0.012f, 0.1f), brass, new Vector3(0f, -0.1f, 0f), Vector3.one);
+            BuildHoldingHand(root, side);
             Shape(root, "Candle", LowPolyMeshes.Frustum(10, 0.02f, 0.019f, 0.11f), wax, new Vector3(0f, 0.012f, 0f), Vector3.one);
             Shape(root, "Wick", LowPolyMeshes.Frustum(4, 0.002f, 0.0015f, 0.012f), wick, new Vector3(0f, 0.122f, 0f), Vector3.one);
 
@@ -635,6 +640,39 @@ namespace ForestLantern.EditorTools
             c.relightSparkles = Sparkles("RelightSparkles", pivot, new Vector3(0f, 0.03f, 0f), 20, 0.25f);
             root.position = new Vector3(side == SidePosture.Side.Left ? -0.2f : 0.2f, 1.1f, 0.35f);
             return c;
+        }
+
+        /// <summary>
+        /// 握著手燭握柄的卡通手（取代手把模型）：手背在外側，四指從前面繞過握柄，大拇指壓在上面，下面接一小段藍染袖口。
+        /// 蠟燭的座標：+Z 朝前、+X 朝右，握柄從 y = 0 往下 0.1。
+        /// </summary>
+        static void BuildHoldingHand(Transform root, SidePosture.Side side)
+        {
+            float sx = side == SidePosture.Side.Right ? 1f : -1f;
+            var skin = Toon("Skin", new Color(1f, 0.83f, 0.7f), 1.6f, null, 0.3f);
+            var skinShade = Toon("SkinShade", new Color(0.96f, 0.74f, 0.62f), 1.6f, null, 0.25f);
+            var sleeve = Toon("Sleeve", new Color(0.22f, 0.3f, 0.5f), 1.8f, null, 0.3f);
+            var hand = new GameObject("Hand").transform;
+            hand.SetParent(root, false);
+
+            // 手掌＋手背：在握柄外側
+            Shape(hand, "Palm", blob, skin, new Vector3(sx * 0.026f, -0.052f, -0.004f), new Vector3(0.042f, 0.082f, 0.07f));
+            // 四根彎起來的手指：從外側繞到握柄前面，小指最小
+            float[] ys = { -0.024f, -0.044f, -0.063f, -0.08f };
+            float[] sz = { 1f, 1f, 0.92f, 0.8f };
+            for (int i = 0; i < 4; i++)
+            {
+                float k = sz[i];
+                var f = Shape(hand, "Finger" + i, blob, skin, new Vector3(sx * 0.004f, ys[i], 0.019f), new Vector3(0.05f * k, 0.019f * k, 0.022f * k));
+                f.transform.localRotation = Quaternion.Euler(0f, sx * 12f, 0f);
+                Shape(hand, "FingerTip" + i, blob, skinShade, new Vector3(-sx * 0.017f, ys[i], 0.008f), new Vector3(0.018f * k, 0.017f * k, 0.02f * k));
+            }
+            // 大拇指：從後面（靠玩家這側）繞過來壓在食指上
+            var thumb = Shape(hand, "Thumb", blob, skin, new Vector3(sx * 0.004f, -0.012f, -0.017f), new Vector3(0.046f, 0.02f, 0.022f));
+            thumb.transform.localRotation = Quaternion.Euler(0f, -sx * 20f, sx * 8f);
+            // 手腕和袖口
+            Shape(hand, "Wrist", blob, skin, new Vector3(sx * 0.03f, -0.1f, -0.012f), new Vector3(0.04f, 0.05f, 0.045f));
+            Shape(hand, "Sleeve", LowPolyMeshes.Frustum(10, 0.034f, 0.03f, 0.05f), sleeve, new Vector3(sx * 0.032f, -0.165f, -0.016f), Vector3.one);
         }
 
         /// <summary>

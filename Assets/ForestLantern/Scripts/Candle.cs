@@ -24,7 +24,7 @@ namespace ForestLantern
 
         [Header("拿法")]
         [Tooltip("蠟燭底座在手把上方多高")]
-        public float holdHeight = 0.04f;
+        public float holdHeight = 0.07f;
         [Tooltip("沒追蹤到手把時，蠟燭放在頭前方（左右用 x 正負）")]
         public Vector3 headFallbackOffset = new Vector3(0.2f, -0.45f, 0.35f);
         [Tooltip("手腕傾斜超過幾度，火苗開始被晃")]
@@ -55,6 +55,11 @@ namespace ForestLantern
         public float RelightProgress { get; private set; }
         /// <summary>這一趟火力最低到多少（評分用）。</summary>
         public float MinLife { get; private set; } = 1f;
+        /// <summary>手腕歪掉超過容許角度多少（0 = 沒歪），和蠟燭現在的「上方」方向，給提示箭頭用。</summary>
+        public float TiltExcess { get; private set; }
+        public Vector3 TiltUp { get; private set; } = Vector3.up;
+        /// <summary>風把火苗吹得太歪、正在扣火力。</summary>
+        public bool WindDraining { get; private set; }
 
         // 統計
         public int Extinguishes { get; private set; }
@@ -84,6 +89,8 @@ namespace ForestLantern
             if (flameOuter != null) outerScale = flameOuter.transform.localScale;
             if (flameCore != null) coreScale = flameCore.transform.localScale;
             lastPos = transform.position;
+            var arrow = new GameObject(name + "_BalanceArrow").AddComponent<BalanceArrow>();
+            arrow.candle = this;
         }
 
         public void ResetCandle()
@@ -120,6 +127,8 @@ namespace ForestLantern
             Vector3 push = -acc * accelerationGain + windVec * windGain;
             float tiltDeg = Quaternion.Angle(Quaternion.identity, tilt);
             float tiltExcess = Mathf.Max(0f, tiltDeg - tiltTolerance) / 20f;
+            TiltExcess = tiltExcess;
+            TiltUp = tilt * Vector3.up;
             Vector2 target = new Vector2(push.z, -push.x);
             float shakeAmt = compensationShake * (comp * comp + tiltExcess * 0.3f + gustWalk * 0.8f);
             Vector2 shake = Random.insideUnitCircle * shakeAmt;
@@ -159,7 +168,9 @@ namespace ForestLantern
 
             float drain = Mathf.Clamp(comp, 0f, 2f) + gustWalk * 1.5f + Mathf.Clamp01(tiltExcess - 1f) * 0.5f;
             var w = Wind.Instance;
-            if (w != null) drain += w.SwayDrain(Sway);
+            float windDrain = w != null ? w.SwayDrain(Sway) : 0f;
+            WindDraining = windDrain > 0f;
+            drain += windDrain;
 
             if (Lit) MinLife = Mathf.Min(MinLife, Life);
             if (Lit)

@@ -47,20 +47,19 @@ namespace ForestLantern
         public TutorialBoard tutorial;
 
         [Header("校正")]
-        [Tooltip("站在起點保持不動幾秒自動校正（0 = 只用按鈕）")]
-        public float autoCalibrateHold = 3f;
         public bool forceFloorOrigin = true;
         [Tooltip("進入 Play 後最多等幾秒確認有沒有頭顯，沒有才啟用 XR 模擬器")]
         public float headsetDetectTimeout = 1.5f;
         [Tooltip("電腦（鍵鼠模擬器）測試時的眼睛高度（公尺）")]
         public float simulatorEyeHeight = 1.5f;
-        [Tooltip("還沒開始就走離起點這麼遠（公尺），自動校正並開始")]
-        public float leaveStartDistance = 1.5f;
+        [Tooltip("一移動就開始：頭在水平方向離開起始位置這麼遠（公尺），用移動前的姿勢校正並開始")]
+        public float moveStartDistance = 0.25f;
+        [Tooltip("進場後先等幾秒（等頭顯和模擬器高度穩定）才開始偵測移動")]
+        public float moveStartDelay = 0.6f;
 
         public State CurrentState { get; private set; } = State.Calibrating;
         public float RunTime { get; private set; }
         public string CalibrationHint { get; private set; } = "";
-        public float CalibrationProgress => autoCalibrateHold > 0f ? Mathf.Clamp01(stillTimer / autoCalibrateHold) : 0f;
         public int Flowers { get; private set; }
         public string Feedback { get; private set; } = "";
         public string Progress { get; private set; } = "";
@@ -90,9 +89,8 @@ namespace ForestLantern
         public int TotalEpisodes => leftCandle.Episodes + rightCandle.Episodes;
         public float CleanRatio => RunTime > 0f ? 1f - Mathf.Clamp01(Mathf.Max(leftCandle.CompSeconds, rightCandle.CompSeconds) / RunTime) : 1f;
 
-        float stillTimer, simulatorWait;
+        float simulatorWait;
         bool simulatorChecked;
-        Vector3 lastHeadPos, lastMid;
         InputAction calibrateAction, restartAction;
         AudioSource audioSource;
         AudioClip chimeStart, chimeRelight, chimeGoal, softOut;
@@ -186,47 +184,35 @@ namespace ForestLantern
             }
         }
 
+        Vector3 moveBaseHead;
+        float moveWait;
+
+        /// <summary>
+        /// 開始前：一移動（搖桿或真的走路）就開始。進場先記下頭的位置，頭在水平方向離開超過 moveStartDistance，
+        /// 就用這一刻的姿勢校正並出發。也可以按 A／Enter 直接開始。
+        /// </summary>
         void UpdateCalibration()
         {
+            CalibrationHint = "";
+            if (posture.head == null) return;
             bool pressed = calibrateAction.WasPressedThisFrame();
-            bool ready = true;
-            string hint = "";
-            if (SidePosture.HeadsetActive) ready = posture.ReadyToCalibrate(out hint);
-            CalibrationHint = hint;
-            if (posture.head != null && autoCalibrateHold > 0f)
+            Vector3 head = posture.head.position;
+            moveWait += Time.deltaTime;
+            if (moveWait < moveStartDelay)
             {
-                float dt = Mathf.Max(Time.deltaTime, 1e-4f);
-                float moved = (posture.head.position - lastHeadPos).magnitude / dt;
-                lastHeadPos = posture.head.position;
-                if (posture.HandsLive)
-                {
-                    Vector3 mid = (posture.HandPos(SidePosture.Side.Left) + posture.HandPos(SidePosture.Side.Right)) * 0.5f;
-                    moved = Mathf.Max(moved, (mid - lastMid).magnitude / dt);
-                    lastMid = mid;
-                }
-                stillTimer = ready && moved < 0.08f ? stillTimer + Time.deltaTime : 0f;
+                moveBaseHead = head;
+                if (!pressed) return;
             }
-            if ((pressed || (autoCalibrateHold > 0f && stillTimer >= autoCalibrateHold)) && posture.Calibrate())
+            Vector3 d = head - moveBaseHead; d.y = 0f;
+            if (pressed || d.magnitude > moveStartDistance)
             {
+                posture.Calibrate();
                 StartRun();
-                return;
-            }
-            // 沒等校正就直接走出起點（例如從上一關接過來）：用現在的姿勢校正並開始，
-            // 不然整關都停在「校正中」，石像點不亮、終點也不算。
-            if (posture.head != null && startPoint != null)
-            {
-                Vector3 d = posture.head.position - startPoint.position; d.y = 0f;
-                if (d.magnitude > leaveStartDistance)
-                {
-                    posture.Calibrate();
-                    StartRun();
-                }
             }
         }
 
         void StartRun()
         {
-            stillTimer = 0f;
             leftCandle.ResetCandle();
             rightCandle.ResetCandle();
             RunTime = 0f;
@@ -425,7 +411,7 @@ namespace ForestLantern
             if (tutorial != null) tutorial.ResetBoard();
             leftCandle.ResetCandle();
             rightCandle.ResetCandle();
-            RunTime = 0f; stillTimer = 0f; Flowers = 0; Feedback = Progress = ""; FailReason = ""; FailedCandle = null;
+            RunTime = 0f; moveWait = 0f; Flowers = 0; Feedback = Progress = ""; FailReason = ""; FailedCandle = null;
             CurrentState = State.Calibrating;
             SetLocomotion(true);
             LockMovement(false);
