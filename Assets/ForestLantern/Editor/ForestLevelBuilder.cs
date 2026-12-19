@@ -661,21 +661,15 @@ namespace ForestLantern.EditorTools
 
         const string HandModelLeft = "Assets/Samples/XR Hands/1.8.1/HandVisualizer/Models/LeftHand.fbx";
         const string HandModelRight = "Assets/Samples/XR Hands/1.8.1/HandVisualizer/Models/RightHand.fbx";
-        const string HandVisualLeft = "Assets/Samples/XR Interaction Toolkit/3.5.1/Hands Interaction Demo/Prefabs/LeftHandQuestVisual.prefab";
 
         /// <summary>
-        /// 用專案裡現有的 VR 手模（XR Hands 範例的 Quest 手 + XR Interaction Toolkit 手部範例的材質）。
+        /// 用專案裡現有的 VR 手模（XR Hands 範例的 Quest 手），材質用遊戲的卡通膚色。
         /// 手模型座標：手指朝 +Z、掌心朝 -Y、手指繞骨頭 X 軸彎曲。握蠟燭時掌心貼著握柄、食指在上、大拇指壓在上面。
         /// </summary>
         static void BuildHands(Transform parent, SidePosture posture)
         {
-            var visual = AssetDatabase.LoadAssetAtPath<GameObject>(HandVisualLeft);
-            Material[] mats = null;
-            if (visual != null)
-            {
-                var vr = visual.GetComponentInChildren<SkinnedMeshRenderer>(true);
-                if (vr != null) mats = vr.sharedMaterials;
-            }
+            // 範例原本的手部 Shader Graph 在這個專案編譯失敗（會變紫色），改用遊戲自己的卡通材質配自然膚色，Quest 上也一定能顯示
+            Material[] mats = { Toon("HandSkin", new Color(1f, 0.84f, 0.72f), 1.4f, null, 0.3f) };
             foreach (var side in new[] { SidePosture.Side.Left, SidePosture.Side.Right })
             {
                 bool left = side == SidePosture.Side.Left;
