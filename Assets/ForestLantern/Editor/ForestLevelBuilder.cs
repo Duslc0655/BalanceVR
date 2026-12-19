@@ -964,8 +964,8 @@ namespace ForestLantern.EditorTools
         }
 
         /// <summary>
-        /// 神社前的小彩蛋，一關比一關多：第一關招財貓、第二關再加柴犬、第三關再加紅色達摩。
-        /// 都放在神社平台前緣（神社的座標：正面朝 -Z，平台頂面 y = 0.4）。
+        /// 神社前的小彩蛋：第一關招財貓（放在神桌／賽錢箱上）、第二關再加柴犬（坐在神桌斜前方），
+        /// 第三關招財貓變成真的貓，直接趴在神桌上睡覺。神社的座標：正面朝 -Z，平台頂面 y = 0.4，賽錢箱頂面 y = 1.275。
         /// </summary>
         static void ShrineEggs(Transform shrine, int level)
         {
@@ -992,10 +992,10 @@ namespace ForestLantern.EditorTools
                 return t;
             }
 
-            // ---- 招財貓（左前）：白貓、紅項圈、金鈴、抱著金小判，左手招手（第三關換成真的貓）
+            // ---- 招財貓（神桌上，稍微偏左避開鈴繩）：白貓、紅項圈、金鈴、抱著金小判，左手招手（第三關換成真的貓）
             if (level < 3)
             {
-                var r = Root("Egg_ManekiNeko", new Vector3(-2.7f, 0.4f, -1.9f), -20f);
+                var r = Root("Egg_ManekiNeko", new Vector3(-0.2f, 1.275f, -1.62f), 0f);
                 P(r, "Body", white, new Vector3(0f, 0.15f, 0f), new Vector3(0.26f, 0.3f, 0.22f));
                 P(r, "Head", white, new Vector3(0f, 0.38f, 0.01f), new Vector3(0.28f, 0.23f, 0.22f));
                 foreach (float sx in new[] { -1f, 1f })
@@ -1026,10 +1026,10 @@ namespace ForestLantern.EditorTools
                 P(r, "Tail", white, new Vector3(0.05f, 0.05f, -0.13f), new Vector3(0.05f, 0.05f, 0.12f), new Vector3(20f, 30f, 0f));
             }
 
-            // ---- 柴犬（右前）：赤柴，乖乖坐著，捲尾巴、白色裏白
+            // ---- 柴犬（神桌右斜前方的平台上）：赤柴，乖乖坐著，捲尾巴、白色裏白
             if (level >= 2)
             {
-                var r = Root("Egg_Shiba", new Vector3(2.7f, 0.4f, -1.9f), 20f);
+                var r = Root("Egg_Shiba", new Vector3(0.95f, 0.4f, -2.2f), 25f);
                 var tan = Toon("EggShiba", new Color(0.88f, 0.55f, 0.27f));
                 var cream = Toon("EggCream", new Color(1f, 0.95f, 0.85f));
                 P(r, "Haunch", tan, new Vector3(0f, 0.1f, -0.05f), new Vector3(0.22f, 0.2f, 0.24f));
