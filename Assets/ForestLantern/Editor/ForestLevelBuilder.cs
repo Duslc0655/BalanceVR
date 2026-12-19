@@ -238,16 +238,279 @@ namespace ForestLantern.EditorTools
 
         static void MenuAll() { if (EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) BuildAll(); }
 
-        public static bool BuildLevel1() => BuildLevel(Level1Def(), 0);
-        public static bool BuildLevel2() => BuildLevel(Level2Def(), 1);
-        public static bool BuildLevel3() => BuildLevel(Level3Def(), 2);
+        public static bool BuildLevel1() => BuildLevel(Level1Def(), 1);
+        public static bool BuildLevel2() => BuildLevel(Level2Def(), 2);
+        public static bool BuildLevel3() => BuildLevel(Level3Def(), 3);
 
-        /// <summary>依序建三關（Build Settings 排在 0、1、2），最後打開第一關。</summary>
+        /// <summary>依序建開始大廳和三關（Build Settings 排在 0、1、2、3），最後打開大廳。</summary>
         public static bool BuildAll()
         {
-            bool ok = BuildLevel1() && BuildLevel2() && BuildLevel3();
-            if (ok) EditorSceneManager.OpenScene(Level1Path);
+            bool ok = BuildLobby() && BuildLevel1() && BuildLevel2() && BuildLevel3();
+            if (ok) EditorSceneManager.OpenScene(LobbyPath);
             return ok;
+        }
+
+        public const string LobbyPath = SceneDir + "/Lobby.unity";
+
+        /// <summary>
+        /// 開始大廳：玩家面前一塊巨大石板寫遊戲簡介，石板前坐著大招財貓，貓前面有投錢箱。
+        /// 右前方小桌上放硬幣，拿一枚投進錢箱就進第一關。
+        /// </summary>
+        public static bool BuildLobby()
+        {
+            Directory.CreateDirectory(SceneDir);
+            Directory.CreateDirectory(MatDir);
+            AssetDatabase.Refresh();
+            mats.Clear();
+            LowPolyMeshes.ClearCache();
+            cube = LowPolyMeshes.Box();
+            quad = Primitive(PrimitiveType.Quad);
+            blob = LowPolyMeshes.Blob(9, 6);
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            var rng = new System.Random(20261218);
+            Vector3 center = new Vector3(0f, 0f, 3f);
+            float hillR = 30f;
+
+            // ---------------------------------------------------------- 夜空與光（跟關卡一樣）
+            var env = new GameObject("Environment").transform;
+            var sun = new GameObject("Moon").AddComponent<Light>();
+            sun.type = LightType.Directional;
+            sun.color = new Color(0.62f, 0.72f, 1f);
+            sun.intensity = 0.45f;
+            sun.shadows = LightShadows.None;
+            sun.transform.SetParent(env);
+            sun.transform.rotation = Quaternion.Euler(32f, 200f, 0f);
+            RenderSettings.sun = sun;
+            var sky = SkyMaterial();
+            if (sky != null) RenderSettings.skybox = sky;
+            RenderSettings.ambientMode = AmbientMode.Trilight;
+            RenderSettings.ambientSkyColor = new Color(0.24f, 0.28f, 0.46f);
+            RenderSettings.ambientEquatorColor = new Color(0.2f, 0.22f, 0.36f);
+            RenderSettings.ambientGroundColor = new Color(0.08f, 0.09f, 0.11f);
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.Linear;
+            RenderSettings.fogColor = new Color(0.08f, 0.1f, 0.2f);
+            RenderSettings.fogStartDistance = 22f;
+            RenderSettings.fogEndDistance = 90f;
+
+            var ground = Part("Ground", env, PrimitiveType.Plane, center, Vector3.one * 12f, Toon("Moss", new Color(0.36f, 0.5f, 0.34f), 0f, null, 0.15f), true);
+            ground.isStatic = true;
+            // 腳下的石板廣場
+            var stoneA = Lit("StoneSlabA", new Color(0.64f, 0.62f, 0.58f));
+            var stoneB = Lit("StoneSlabB", new Color(0.56f, 0.55f, 0.52f));
+            var plaza = new GameObject("Plaza").transform;
+            plaza.SetParent(env);
+            for (int x = -3; x <= 3; x++)
+                for (int z = -2; z <= 5; z++)
+                    Box("Slab", plaza, new Vector3(x * 0.9f, 0.025f, z * 0.9f + 0.6f), new Vector3(0.86f, 0.05f, 0.86f), (x + z) % 3 == 0 ? stoneB : stoneA);
+
+            // ---------------------------------------------------------- 巨大石板（遊戲簡介）
+            var slab = new GameObject("IntroStone").transform;
+            slab.SetParent(env);
+            slab.position = new Vector3(0f, 0f, 6.2f);
+            var rock = Toon("SacredRock", new Color(0.56f, 0.57f, 0.6f), 2.6f, null, 0.4f);
+            var rockDark = Toon("SacredRockDark", new Color(0.44f, 0.45f, 0.5f), 2.2f, null, 0.3f);
+            var moss = Toon("LanternMoss", new Color(0.42f, 0.56f, 0.34f));
+            Box("Plinth", slab, new Vector3(0f, 0.3f, 0f), new Vector3(5.4f, 0.6f, 1.4f), rockDark, true);
+            Box("Stone", slab, new Vector3(0f, 3.25f, 0f), new Vector3(4.6f, 5.3f, 0.55f), rock, true);
+            Box("Face", slab, new Vector3(0f, 3.25f, -0.28f), new Vector3(4.1f, 4.8f, 0.04f), Toon("RockFace", new Color(0.66f, 0.67f, 0.7f), 0f, new Color(0.06f, 0.06f, 0.08f), 0.2f));
+            Shape(slab, "MossTop", LowPolyMeshes.Blob(9, 6), moss, new Vector3(-0.8f, 5.92f, 0f), new Vector3(2.2f, 0.3f, 0.7f));
+            Shape(slab, "MossFoot", LowPolyMeshes.Blob(9, 6), moss, new Vector3(1.9f, 0.62f, -0.6f), new Vector3(1.2f, 0.22f, 0.4f));
+            var rope = Toon("Rope", new Color(0.9f, 0.8f, 0.55f));
+            Shape(slab, "Shimenawa", LowPolyMeshes.Blob(9, 6), rope, new Vector3(0f, 5.45f, 0f), new Vector3(4.9f, 0.16f, 0.75f));
+            var paper = Toon("Shide", new Color(0.98f, 0.97f, 0.94f), 1.2f, new Color(0.15f, 0.15f, 0.14f), 0.1f);
+            for (int i = -2; i <= 2; i++)
+                Box("Shide", slab, new Vector3(i * 0.9f, 5.25f, -0.4f), new Vector3(0.1f, 0.32f, 0.012f), paper);
+
+            var ink = new Color(0.16f, 0.12f, 0.14f);
+            TextMesh Txt(Transform par, string n, Color col, string text)
+            {
+                var go = new GameObject(n);
+                go.transform.SetParent(par, false);
+                go.transform.localScale = Vector3.one * 0.01f;
+                var tm = go.AddComponent<TextMesh>();
+                tm.anchor = TextAnchor.MiddleCenter; tm.alignment = TextAlignment.Center;
+                tm.fontSize = 64; tm.characterSize = 0.5f; tm.richText = true; tm.color = col; tm.text = text;
+                tm.lineSpacing = 1.15f;
+                return tm;
+            }
+            var face = new GameObject("TextFace").transform;
+            face.SetParent(slab, false);
+            face.localPosition = new Vector3(0f, 3.95f, -0.31f);   // 字放在石板上半部，招財貓擋不到
+            var block = new GameObject("TextBlock").transform;
+            block.SetParent(face, false);
+            var intro = Txt(block, "Intro", ink,
+                "<size=120><color=#9e2e1f>點燈人</color></size>\n\n" +
+                "夜裡的森林參道，石像裡睡著守護神獸。\n" +
+                "雙手各拿一根蠟燭，慢慢走到神社，\n" +
+                "用燭火點亮沿路的石像，召集夥伴。\n\n" +
+                "<color=#9e2e1f>把桌上的硬幣投進招財貓前的錢箱，開始旅程</color>");
+
+            // ---------------------------------------------------------- 招財貓（坐在石台上，面向玩家）
+            var catBase = new GameObject("ManekiNeko").transform;
+            catBase.SetParent(env);
+            catBase.position = new Vector3(0f, 0f, 4.5f);
+            Box("Pedestal", catBase, new Vector3(0f, 0.3f, 0f), new Vector3(1.2f, 0.6f, 1.0f), rockDark, true);
+            Box("Cushion", catBase, new Vector3(0f, 0.64f, 0f), new Vector3(1.0f, 0.08f, 0.85f), Toon("Zabuton", new Color(0.78f, 0.22f, 0.2f)));
+            var cat = new GameObject("Cat").transform;
+            cat.SetParent(catBase, false);
+            cat.localPosition = new Vector3(0f, 0.68f, 0f);
+            cat.localRotation = Quaternion.Euler(0f, 180f, 0f);
+            cat.localScale = Vector3.one * 2.6f;
+            ManekiNeko(cat);
+            var catLight = new GameObject("CatLight").AddComponent<Light>();
+            catLight.transform.SetParent(catBase, false);
+            catLight.transform.localPosition = new Vector3(0f, 2.4f, -1.4f);
+            catLight.type = LightType.Point; catLight.range = 6f; catLight.intensity = 1.4f; catLight.color = new Color(1f, 0.85f, 0.65f); catLight.shadows = LightShadows.None;
+
+            // ---------------------------------------------------------- 投錢箱（賽錢箱）
+            var wood = Lit("ShrineWood", new Color(0.55f, 0.36f, 0.24f));
+            var woodDark = Lit("SaisenDark", new Color(0.18f, 0.12f, 0.09f));
+            var boxRoot = new GameObject("OfferingBox").transform;
+            boxRoot.SetParent(env);
+            boxRoot.position = new Vector3(0f, 0f, 3.3f);
+            Box("Body", boxRoot, new Vector3(0f, 0.36f, 0f), new Vector3(1.0f, 0.72f, 0.55f), wood, true);
+            Box("Opening", boxRoot, new Vector3(0f, 0.725f, 0f), new Vector3(0.88f, 0.02f, 0.44f), woodDark);
+            for (int i = -2; i <= 2; i++)
+            {
+                var slat = Box("Slat", boxRoot, new Vector3(0f, 0.76f, i * 0.09f), new Vector3(0.9f, 0.03f, 0.06f), wood);
+                slat.transform.localRotation = Quaternion.Euler(35f, 0f, 0f);
+            }
+            Box("Rim", boxRoot, new Vector3(0f, 0.75f, -0.27f), new Vector3(1.04f, 0.06f, 0.04f), wood);
+            Box("Rim", boxRoot, new Vector3(0f, 0.75f, 0.27f), new Vector3(1.04f, 0.06f, 0.04f), wood);
+            var label = new GameObject("LabelFace").transform;
+            label.SetParent(boxRoot, false);
+            label.localPosition = new Vector3(0f, 0.4f, -0.285f);
+            var boxLabel = Txt(label, "Saisen", new Color(0.98f, 0.92f, 0.75f), "賽　錢");
+            boxLabel.transform.localScale = Vector3.one * 0.006f;
+            var slot = new GameObject("CoinSlot");
+            slot.transform.SetParent(boxRoot, false);
+            slot.transform.localPosition = new Vector3(0f, 0.88f, 0f);
+            var slotCol = slot.AddComponent<BoxCollider>();
+            slotCol.size = new Vector3(1.0f, 0.34f, 0.6f);
+            slot.AddComponent<OfferingBox>();
+            var sparkles = Sparkles("OfferSparkles", boxRoot, new Vector3(0f, 1.0f, 0f), 80, 1.2f);
+
+            // ---------------------------------------------------------- 放硬幣的小桌（玩家右前方）
+            var table = new GameObject("CoinTable").transform;
+            table.SetParent(env);
+            table.position = new Vector3(0.85f, 0f, 1.5f);
+            var tw = Lit("TableWood", new Color(0.62f, 0.42f, 0.28f));
+            Box("Top", table, new Vector3(0f, 0.83f, 0f), new Vector3(0.5f, 0.04f, 0.4f), tw, true);
+            Box("Cloth", table, new Vector3(0f, 0.852f, 0f), new Vector3(0.42f, 0.004f, 0.32f), Toon("Zabuton", new Color(0.78f, 0.22f, 0.2f)));
+            foreach (float x in new[] { -0.21f, 0.21f })
+                foreach (float z in new[] { -0.16f, 0.16f })
+                    Box("Leg", table, new Vector3(x, 0.405f, z), new Vector3(0.04f, 0.81f, 0.04f), tw);
+            var tableCol = table.gameObject.AddComponent<BoxCollider>();   // 整張桌子的碰撞箱
+            tableCol.center = new Vector3(0f, 0.425f, 0f);
+            tableCol.size = new Vector3(0.5f, 0.85f, 0.4f);
+
+            // ---------------------------------------------------------- 玩家（跟關卡同一套 XR Origin、手模型）
+            var startPoint = new GameObject("StartPoint").transform;
+            startPoint.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+            var originPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(XROriginPrefab);
+            if (originPrefab == null) { Debug.LogError("[點燈人] 找不到 XR Origin 預製物：" + XROriginPrefab); return false; }
+            var rig = (GameObject)PrefabUtility.InstantiatePrefab(originPrefab);
+            rig.transform.SetPositionAndRotation(startPoint.position, startPoint.rotation);
+            var xrOrigin = rig.GetComponent<XROrigin>();
+            var cam = xrOrigin != null && xrOrigin.Camera != null ? xrOrigin.Camera.transform : rig.GetComponentInChildren<Camera>().transform;
+            var camComp = cam.GetComponent<Camera>();
+            camComp.clearFlags = CameraClearFlags.Skybox;
+            camComp.farClipPlane = 120f;
+            var simPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(SimulatorPrefab);
+            if (simPrefab != null) ((GameObject)PrefabUtility.InstantiatePrefab(simPrefab)).SetActive(false);
+            var player = new GameObject("ForestLantern_Player").transform;
+            var posture = player.gameObject.AddComponent<SidePosture>();
+            posture.head = cam;
+            posture.leftHand = FindDeep(rig.transform, "Left Controller");
+            posture.rightHand = FindDeep(rig.transform, "Right Controller");
+            foreach (var t in rig.GetComponentsInChildren<Transform>(true))
+                if (t.name == "Left Controller Visual" || t.name == "Right Controller Visual" || t.name == "Pinch_Pointer_LOD0")
+                    t.gameObject.SetActive(false);
+            BuildHands(player, posture);
+
+            // 硬幣（日本五円：金色、中間有孔）
+            var coins = new GameObject("Coins").transform;
+            var coinGold = Toon("CoinGold", new Color(1f, 0.82f, 0.35f), 1.2f, new Color(0.25f, 0.18f, 0.04f), 0.6f);
+            var coinHole = Toon("CoinHole", new Color(0.3f, 0.12f, 0.1f), 0f, null, 0f);
+            var coinSpots = new[] { new Vector3(-0.12f, 0f, -0.07f), new Vector3(0f, 0f, -0.09f), new Vector3(0.12f, 0f, -0.06f), new Vector3(-0.07f, 0f, 0.07f), new Vector3(0.08f, 0f, 0.08f) };
+            foreach (var off in coinSpots)
+            {
+                var c = new GameObject("Coin");
+                c.transform.SetParent(coins);
+                c.transform.SetPositionAndRotation(table.position + new Vector3(0f, 0.862f, 0f) + off, Quaternion.Euler(0f, (float)rng.NextDouble() * 360f, 0f));
+                Shape(c.transform, "Disc", LowPolyMeshes.Frustum(16, 0.024f, 0.024f, 0.004f), coinGold, Vector3.zero, Vector3.one);
+                Shape(c.transform, "Hole", LowPolyMeshes.Frustum(10, 0.006f, 0.006f, 0.0045f), coinHole, new Vector3(0f, -0.0002f, 0f), Vector3.one);
+                var bc = c.AddComponent<BoxCollider>();
+                bc.size = new Vector3(0.048f, 0.006f, 0.048f);
+                bc.center = new Vector3(0f, 0.002f, 0f);
+                c.AddComponent<Coin>().posture = posture;
+            }
+
+            // 活動範圍：小廣場（招財貓和石板前面）
+            var keeper = new GameObject("LobbyBounds").AddComponent<PathKeeper>();
+            keeper.points = new[] { new Vector3(-1.2f, 0f, 1f), new Vector3(1.2f, 0f, 1f) };
+            keeper.halfWidth = 1.9f;
+            keeper.origin = xrOrigin;
+
+            var lobby = new GameObject("LobbyGame").AddComponent<LobbyGame>();
+            lobby.firstLevel = Path.GetFileNameWithoutExtension(Level1Path);
+            lobby.origin = xrOrigin;
+            lobby.box = slotCol;
+            lobby.beckon = cat.GetComponentInChildren<Beckon>();
+            lobby.sparkles = sparkles;
+            lobby.texts = new[] { intro, boxLabel };
+            lobby.textBlock = block;
+            lobby.textArea = new Vector2(3.8f, 2.3f);
+
+            // 第一次拿硬幣的操作提示（跟關卡的蠟燭一樣：手把圖示＋按握把鍵動畫）
+            var coinHint = new GameObject("GripHint_Coin", typeof(RectTransform));
+            coinHint.transform.SetParent(table, false);
+            var gh = coinHint.AddComponent<GripHint>();
+            gh.target = table;
+            gh.posture = posture;
+            gh.side = SidePosture.Side.Right;
+            gh.height = 1.12f;   // 從地面算：桌面上方約 25 公分
+
+            // ---------------------------------------------------------- 氛圍：石燈籠、櫻花、山、星空、螢火蟲
+            foreach (var (pos, light) in new[] { (new Vector3(-2.3f, 0f, 3.4f), true), (new Vector3(2.3f, 0f, 3.4f), true), (new Vector3(-3.4f, 0f, 6.2f), false), (new Vector3(3.4f, 0f, 6.2f), false) })
+                StoneLantern(env, pos, 1.1f, true, light);
+            var forest = new GameObject("Forest").transform;
+            forest.SetParent(env);
+            for (int i = 0, placed = 0; i < 400 && placed < 46; i++)
+            {
+                float a = (float)rng.NextDouble() * Mathf.PI * 2f;
+                float rr = 6.5f + (float)rng.NextDouble() * 16f;
+                var pos = center + new Vector3(Mathf.Cos(a) * rr, 0f, Mathf.Sin(a) * rr);
+                if (pos.z < 9f && Mathf.Abs(pos.x) < 4.5f && pos.z > -4f) continue;   // 廣場和石板前留空
+                placed++;
+                float k = (float)rng.NextDouble();
+                if (k < 0.4f) Sakura(forest, pos, 0.9f + (float)rng.NextDouble() * 0.4f, rng);
+                else if (k < 0.75f) Cedar(forest, pos, 0.8f + (float)rng.NextDouble() * 0.6f, rng);
+                else RoundTree(forest, pos, 0.7f + (float)rng.NextDouble() * 0.5f, rng);
+            }
+            for (int i = 0; i < 14; i++)
+            {
+                float a = (float)rng.NextDouble() * Mathf.PI * 2f;
+                var pos = center + new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)) * (5f + (float)rng.NextDouble() * 2f);
+                if (pos.z < 7.5f && Mathf.Abs(pos.x) < 3.8f) continue;
+                if ((i & 1) == 0) Hydrangea(forest, pos, rng); else Bush(forest, pos, 0.6f, rng);
+            }
+            Mountains(env, rng, center, hillR);
+            Stars(env, center);
+            var fx = new GameObject("Ambience").transform;
+            fx.SetParent(env);
+            Fireflies(fx, center, new Vector3(16f, 0f, 16f));
+            Petals(fx, center, new Vector3(16f, 0f, 16f));
+
+            BuildPostFx(cam);
+            MarkStatic(env);
+
+            EditorSceneManager.SaveScene(scene, LobbyPath);
+            AddToBuildSettings(LobbyPath, 0);
+            AssetDatabase.SaveAssets();
+            Debug.Log("[點燈人] 開始大廳已建立：" + LobbyPath);
+            return true;
         }
 
         static bool BuildLevel(LevelDef def, int buildIndex)
@@ -333,6 +596,9 @@ namespace ForestLantern.EditorTools
                 BlockerBetween("Bound", bounds, line[line.Count - 1 - (line.Count - 1) % 4], line[line.Count - 1]);
             }
             BlockerBetween("Bound_Back", bounds, route.Side(-0.2f, -2.7f), route.Side(-0.2f, 2.7f));
+            // 入口鳥居的空氣牆：沒拿蠟燭不能進步道，進了步道不能再退出鳥居
+            var gate = new GameObject("ToriiGate").AddComponent<ToriiGate>();
+            gate.transform.SetPositionAndRotation(route.At(def.torii[0]), route.Rotation(def.torii[0]));
             BlockerBetween("Bound_Front", bounds, route.Side(route.Length + 0.1f, -2.7f), route.Side(route.Length + 0.1f, 2.7f));
 
             // ---------------------------------------------------------- 鳥居
@@ -659,6 +925,10 @@ namespace ForestLantern.EditorTools
                     Box("Leg", root, new Vector3(x, 0.405f, z), new Vector3(0.04f, 0.81f, 0.04f), wood, false);
             Box("Rail", root, new Vector3(0f, 0.12f, -0.24f), new Vector3(0.3f, 0.03f, 0.03f), wood, false);
             Box("Rail", root, new Vector3(0f, 0.12f, 0.24f), new Vector3(0.3f, 0.03f, 0.03f), wood, false);
+            // 整張桌子的碰撞箱（搖桿走路不會穿過桌子）
+            var tc = root.gameObject.AddComponent<BoxCollider>();
+            tc.center = new Vector3(0f, 0.425f, 0f);
+            tc.size = new Vector3(0.36f, 0.85f, 0.56f);
         }
 
         /// <summary>第一次拿蠟燭的教學：玩家走近時，蠟燭上方浮出「按住握把鍵」的 2D 動態圖示。</summary>
@@ -1045,6 +1315,53 @@ namespace ForestLantern.EditorTools
             return root;
         }
 
+        /// <summary>招財貓（約 0.5 公尺高、面向 +Z）：白貓、紅項圈、金鈴、抱著金小判，左手招手。大廳和神社共用。</summary>
+        static Transform ManekiNeko(Transform r)
+        {
+            var b = LowPolyMeshes.Blob(10, 7);
+            var white = Toon("EggWhite", new Color(0.98f, 0.97f, 0.94f));
+            var red = Toon("EggRed", new Color(0.86f, 0.2f, 0.17f));
+            var gold = Toon("EggGold", new Color(1f, 0.8f, 0.3f), 1.6f, new Color(0.2f, 0.14f, 0.03f), 0.5f);
+            var ink = Toon("EggInk", new Color(0.12f, 0.1f, 0.1f), 0.5f, null, 0f);
+            var pink = Toon("EggPink", new Color(1f, 0.66f, 0.72f));
+            GameObject P(Transform par, string n, Material m, Vector3 pos, Vector3 size, Vector3 euler = default)
+            {
+                var go = Shape(par, n, b, m, pos, size);
+                go.transform.localRotation = Quaternion.Euler(euler);
+                return go;
+            }
+
+                P(r, "Body", white, new Vector3(0f, 0.15f, 0f), new Vector3(0.26f, 0.3f, 0.22f));
+                P(r, "Head", white, new Vector3(0f, 0.38f, 0.01f), new Vector3(0.28f, 0.23f, 0.22f));
+                foreach (float sx in new[] { -1f, 1f })
+                {
+                    var ear = Shape(r, "Ear", LowPolyMeshes.Frustum(4, 0.05f, 0f, 0.08f), white, new Vector3(sx * 0.08f, 0.47f, 0f), Vector3.one);
+                    ear.transform.localRotation = Quaternion.Euler(0f, 45f, -sx * 15f);
+                    var inner = Shape(r, "EarInner", LowPolyMeshes.Frustum(4, 0.03f, 0f, 0.055f), red, new Vector3(sx * 0.08f, 0.475f, 0.012f), Vector3.one);
+                    inner.transform.localRotation = Quaternion.Euler(0f, 45f, -sx * 15f);
+                    P(r, "Eye", ink, new Vector3(sx * 0.055f, 0.39f, 0.11f), new Vector3(0.04f, 0.012f, 0.01f), new Vector3(0f, 0f, sx * 8f));
+                    P(r, "Cheek", pink, new Vector3(sx * 0.085f, 0.35f, 0.1f), new Vector3(0.035f, 0.02f, 0.01f));
+                    P(r, "Foot", white, new Vector3(sx * 0.07f, 0.02f, 0.08f), new Vector3(0.08f, 0.05f, 0.1f));
+                }
+                P(r, "Nose", pink, new Vector3(0f, 0.365f, 0.115f), new Vector3(0.02f, 0.014f, 0.01f));
+                P(r, "Spot", Toon("EggOrange", new Color(0.95f, 0.6f, 0.25f)), new Vector3(0.07f, 0.46f, 0.02f), new Vector3(0.09f, 0.04f, 0.12f));
+                P(r, "Spot", ink, new Vector3(-0.08f, 0.2f, -0.06f), new Vector3(0.1f, 0.1f, 0.08f));
+                Shape(r, "Collar", LowPolyMeshes.Frustum(10, 0.11f, 0.1f, 0.03f), red, new Vector3(0f, 0.27f, 0.01f), Vector3.one);
+                P(r, "Bell", gold, new Vector3(0f, 0.25f, 0.11f), Vector3.one * 0.045f);
+                // 右手抱金小判
+                P(r, "Arm", white, new Vector3(0.09f, 0.17f, 0.1f), new Vector3(0.07f, 0.12f, 0.07f));
+                P(r, "Koban", gold, new Vector3(0.05f, 0.14f, 0.13f), new Vector3(0.1f, 0.14f, 0.02f), new Vector3(0f, 0f, 15f));
+                // 左手招手（支點在肩膀）
+                var arm = new GameObject("BeckonArm").transform;
+                arm.SetParent(r, false);
+                arm.localPosition = new Vector3(-0.11f, 0.28f, 0.04f);
+                P(arm, "Arm", white, new Vector3(0f, 0.07f, 0.01f), new Vector3(0.07f, 0.15f, 0.07f));
+                P(arm, "Paw", white, new Vector3(0f, 0.15f, 0.02f), new Vector3(0.075f, 0.07f, 0.06f));
+                arm.gameObject.AddComponent<Beckon>();
+                P(r, "Tail", white, new Vector3(0.05f, 0.05f, -0.13f), new Vector3(0.05f, 0.05f, 0.12f), new Vector3(20f, 30f, 0f));
+            return r;
+        }
+
         /// <summary>
         /// 神社前的小彩蛋：第一關招財貓（放在神桌／賽錢箱上）、第二關再加柴犬（坐在神桌斜前方），
         /// 第三關招財貓變成真的貓，直接趴在神桌上睡覺。神社的座標：正面朝 -Z，平台頂面 y = 0.4，賽錢箱頂面 y = 1.275。
@@ -1078,34 +1395,7 @@ namespace ForestLantern.EditorTools
             if (level < 3)
             {
                 var r = Root("Egg_ManekiNeko", new Vector3(-0.2f, 1.275f, -1.62f), 0f);
-                P(r, "Body", white, new Vector3(0f, 0.15f, 0f), new Vector3(0.26f, 0.3f, 0.22f));
-                P(r, "Head", white, new Vector3(0f, 0.38f, 0.01f), new Vector3(0.28f, 0.23f, 0.22f));
-                foreach (float sx in new[] { -1f, 1f })
-                {
-                    var ear = Shape(r, "Ear", LowPolyMeshes.Frustum(4, 0.05f, 0f, 0.08f), white, new Vector3(sx * 0.08f, 0.47f, 0f), Vector3.one);
-                    ear.transform.localRotation = Quaternion.Euler(0f, 45f, -sx * 15f);
-                    var inner = Shape(r, "EarInner", LowPolyMeshes.Frustum(4, 0.03f, 0f, 0.055f), red, new Vector3(sx * 0.08f, 0.475f, 0.012f), Vector3.one);
-                    inner.transform.localRotation = Quaternion.Euler(0f, 45f, -sx * 15f);
-                    P(r, "Eye", ink, new Vector3(sx * 0.055f, 0.39f, 0.11f), new Vector3(0.04f, 0.012f, 0.01f), new Vector3(0f, 0f, sx * 8f));
-                    P(r, "Cheek", pink, new Vector3(sx * 0.085f, 0.35f, 0.1f), new Vector3(0.035f, 0.02f, 0.01f));
-                    P(r, "Foot", white, new Vector3(sx * 0.07f, 0.02f, 0.08f), new Vector3(0.08f, 0.05f, 0.1f));
-                }
-                P(r, "Nose", pink, new Vector3(0f, 0.365f, 0.115f), new Vector3(0.02f, 0.014f, 0.01f));
-                P(r, "Spot", Toon("EggOrange", new Color(0.95f, 0.6f, 0.25f)), new Vector3(0.07f, 0.46f, 0.02f), new Vector3(0.09f, 0.04f, 0.12f));
-                P(r, "Spot", ink, new Vector3(-0.08f, 0.2f, -0.06f), new Vector3(0.1f, 0.1f, 0.08f));
-                Shape(r, "Collar", LowPolyMeshes.Frustum(10, 0.11f, 0.1f, 0.03f), red, new Vector3(0f, 0.27f, 0.01f), Vector3.one);
-                P(r, "Bell", gold, new Vector3(0f, 0.25f, 0.11f), Vector3.one * 0.045f);
-                // 右手抱金小判
-                P(r, "Arm", white, new Vector3(0.09f, 0.17f, 0.1f), new Vector3(0.07f, 0.12f, 0.07f));
-                P(r, "Koban", gold, new Vector3(0.05f, 0.14f, 0.13f), new Vector3(0.1f, 0.14f, 0.02f), new Vector3(0f, 0f, 15f));
-                // 左手招手（支點在肩膀）
-                var arm = new GameObject("BeckonArm").transform;
-                arm.SetParent(r, false);
-                arm.localPosition = new Vector3(-0.11f, 0.28f, 0.04f);
-                P(arm, "Arm", white, new Vector3(0f, 0.07f, 0.01f), new Vector3(0.07f, 0.15f, 0.07f));
-                P(arm, "Paw", white, new Vector3(0f, 0.15f, 0.02f), new Vector3(0.075f, 0.07f, 0.06f));
-                arm.gameObject.AddComponent<Beckon>();
-                P(r, "Tail", white, new Vector3(0.05f, 0.05f, -0.13f), new Vector3(0.05f, 0.05f, 0.12f), new Vector3(20f, 30f, 0f));
+                ManekiNeko(r);
             }
 
             // ---- 柴犬（神桌右斜前方的平台上）：赤柴，乖乖坐著，捲尾巴、白色裏白

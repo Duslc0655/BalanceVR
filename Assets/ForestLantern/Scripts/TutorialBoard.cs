@@ -49,7 +49,7 @@ namespace ForestLantern
 
             bool headset = SidePosture.HeadsetActive;
             string st;
-            if (game.CurrentState == LanternGame.State.Calibrating) st = Candle.BothHeld ? "兩手抬到肩膀高度開始" : "拿起身後的兩根蠟燭開始";
+            if (game.CurrentState == LanternGame.State.Calibrating) st = Candle.BothHeld ? "拿著蠟燭往前走就開始" : "拿起身後的兩根蠟燭開始";
             else st = "往左轉，沿著道路走";
 
             if (controls != null && lastHeadset != headset)
@@ -79,7 +79,7 @@ namespace ForestLantern
         public void ResetBoard() { }
 
         /// <summary>把一整塊文字等比放大到剛好塞進 area，並置中。</summary>
-        static void Fit(Transform block, Vector2 area)
+        public static void Fit(Transform block, Vector2 area)
         {
             if (block == null) return;
             block.localScale = Vector3.one;

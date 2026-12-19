@@ -52,8 +52,8 @@ namespace ForestLantern
         public float headsetDetectTimeout = 1.5f;
         [Tooltip("電腦（鍵鼠模擬器）測試時的眼睛高度（公尺）")]
         public float simulatorEyeHeight = 1.5f;
-        [Tooltip("兩根蠟燭都拿在手上多久（秒）就開始")]
-        public float bothHeldDelay = 0.4f;
+        [Tooltip("兩根蠟燭都拿在手上後，頭（身體）移動多遠（公尺）就直接開始")]
+        public float startMoveDistance = 0.3f;
 
         public State CurrentState { get; private set; } = State.Calibrating;
         public float RunTime { get; private set; }
@@ -182,19 +182,22 @@ namespace ForestLantern
             }
         }
 
-        float holdTimer;
+        bool moveRefSet;
+        Vector3 moveRef;
 
         /// <summary>
-        /// 開始前：轉身從供桌拿起兩根蠟燭（按住握把鍵），把兩手抬到肩膀高度、左右一樣高，
-        /// 穩住一下子就用這時的站姿校正並出發。箭頭會提示手要往上還是往下。
+        /// 開始前：轉身從供桌拿起兩根蠟燭（按住握把鍵），拿著蠟燭一移動（走路或推搖桿）就直接開始判定。
+        /// 箭頭會提示手要往上還是往下。
         /// </summary>
         void UpdateCalibration()
         {
             CalibrationHint = "";
-            holdTimer = Candle.BothHeld && posture.ArmsReady ? holdTimer + Time.deltaTime : 0f;
-            if (holdTimer >= bothHeldDelay)
+            if (!Candle.BothHeld || posture.head == null) { moveRefSet = false; return; }
+            Vector3 h = posture.head.position; h.y = 0f;
+            if (!moveRefSet) { moveRef = h; moveRefSet = true; return; }
+            if ((h - moveRef).magnitude >= startMoveDistance)
             {
-                holdTimer = 0f;
+                moveRefSet = false;
                 posture.Calibrate();
                 StartRun();
             }
@@ -296,20 +299,47 @@ namespace ForestLantern
             audioSource.PlayOneShot(chimeGoal);
             Haptics.PulseBoth(0.4f, 0.3f);
             Score();
-            if (goal != null)
-            {
-                goal.LightUp(this);
-                // 精靈聚到終點燈籠旁邊
-                int i = 0;
-                foreach (var st in statues)
-                {
-                    if (st == null || st.spirit == null || !st.spirit.IsAwake) { i++; continue; }
-                    Vector3 p = goal.transform.position + goal.transform.rotation * new Vector3(-0.9f - i * 0.6f, 0f, -0.9f + i * 0.25f);
-                    st.spirit.GatherAt(p);
-                    i++;
-                }
-            }
+            if (goal != null) goal.LightUp(this);
+            SpawnResultBlocker();
             SaveSession();
+        }
+
+        BoxCollider resultBlocker;
+
+        /// <summary>
+        /// 結算頁在玩家正前方：在頁面和玩家之間生成一個碰撞箱，神獸不會走進來卡在結算頁上，
+        /// 改坐到結算頁的左右兩邊。
+        /// </summary>
+        void SpawnResultBlocker()
+        {
+            if (posture == null || posture.head == null) return;
+            Transform head = posture.head;
+            Vector3 fwd = Vector3.ProjectOnPlane(head.forward, Vector3.up);
+            if (fwd.sqrMagnitude < 0.01f) fwd = startPoint != null ? startPoint.forward : Vector3.forward;
+            fwd.Normalize();
+            Vector3 right = Vector3.Cross(Vector3.up, fwd);
+            float floor = origin != null ? origin.transform.position.y : 0f;
+            Vector3 feet = new Vector3(head.position.x, floor, head.position.z);
+
+            var go = new GameObject("ResultBlocker");
+            go.layer = 2;   // Ignore Raycast：不擋手把射線點結算頁的按鈕
+            go.transform.SetPositionAndRotation(feet + fwd * 1.3f + Vector3.up * 1.25f, Quaternion.LookRotation(fwd, Vector3.up));
+            resultBlocker = go.AddComponent<BoxCollider>();
+            resultBlocker.isTrigger = true;   // 不推玩家；神獸由 Companion 自己避開
+            resultBlocker.size = new Vector3(2.4f, 2.5f, 1.9f);   // 寬 2.4、從玩家面前 0.35 到 2.25 公尺
+            Companion.AddBlocker(resultBlocker);
+
+            // 精靈排在結算頁左右兩側，面向玩家
+            int i = 0;
+            foreach (var st in statues)
+            {
+                if (st == null || st.spirit == null || !st.spirit.IsAwake) { i++; continue; }
+                float sx = i % 2 == 0 ? -1f : 1f;
+                float col = i / 2;
+                Vector3 p = feet + fwd * (1.3f + col * 0.7f) + right * sx * (1.65f + col * 0.35f);
+                st.spirit.GatherAt(p);
+                i++;
+            }
         }
 
         void Score()
@@ -412,15 +442,17 @@ namespace ForestLantern
             if (tutorial != null) tutorial.ResetBoard();
             leftCandle.ResetCandle();
             rightCandle.ResetCandle();
-            RunTime = 0f; holdTimer = 0f; Flowers = 0; Feedback = Progress = ""; FailReason = ""; FailedCandle = null;
+            RunTime = 0f; moveRefSet = false; Flowers = 0; Feedback = Progress = ""; FailReason = ""; FailedCandle = null;
             CurrentState = State.Calibrating;
+            if (resultBlocker != null) { Destroy(resultBlocker.gameObject); resultBlocker = null; }
+            foreach (var st in statues) if (st != null && st.spirit != null) st.spirit.Ungather();
             SetLocomotion(true);
             LockMovement(false);
         }
 
         public void ShowToast(string msg) { Toast = msg; ToastTime = Time.time; }
 
-        static AudioClip Chime(float[] notes, float gap, float volume = 1f)
+        public static AudioClip Chime(float[] notes, float gap, float volume = 1f)
         {
             int rate = 44100;
             int per = (int)(rate * gap);

@@ -6,13 +6,13 @@ namespace ForestLantern.EditorTools
 {
     /// <summary>
     /// 別人 Pull 下來第一次打開專案時，Unity 不知道上次開的是哪個場景（那個紀錄存在 Library，不會進 git），
-    /// 會停在空白場景或範本的 SampleScene。這裡在第一次打開時自動切到點燈人第一關，不用按任何選單。
+    /// 會停在空白場景或範本的 SampleScene。這裡在第一次打開時自動切到點燈人的開始大廳，不用按任何選單。
     /// 之後就照 Unity 平常的習慣，打開上次開的場景。
     /// </summary>
     [InitializeOnLoad]
     static class OpenFirstLevelOnLoad
     {
-        const string FirstLevel = "Assets/ForestLantern/Scenes/Level1_Sando.unity";
+        const string FirstLevel = "Assets/ForestLantern/Scenes/Lobby.unity";
         const string Marker = "Library/ForestLantern_FirstOpenDone.txt";
 
         static OpenFirstLevelOnLoad()

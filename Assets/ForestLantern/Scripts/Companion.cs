@@ -85,6 +85,35 @@ namespace ForestLantern
         }
 
         /// <summary>結算時走到終點燈籠旁邊坐好。</summary>
+        static readonly System.Collections.Generic.List<BoxCollider> blockers = new System.Collections.Generic.List<BoxCollider>();
+
+        /// <summary>神獸不會走進這個箱子（例如結算頁前面）。</summary>
+        public static void AddBlocker(BoxCollider b) { if (b != null && !blockers.Contains(b)) blockers.Add(b); }
+
+        /// <summary>重來時取消集合，回去跟著玩家。</summary>
+        public void Ungather() { gathered = false; }
+
+        /// <summary>點在任何碰撞箱裡（往外留 margin）就推到最近的那一面外面。</summary>
+        static Vector3 PushOut(Vector3 p, float margin)
+        {
+            for (int i = blockers.Count - 1; i >= 0; i--)
+            {
+                var b = blockers[i];
+                if (b == null) { blockers.RemoveAt(i); continue; }
+                Transform t = b.transform;
+                Vector3 l = t.InverseTransformPoint(p) - b.center;
+                Vector3 h = b.size * 0.5f + new Vector3(margin, 0f, margin);
+                if (Mathf.Abs(l.x) >= h.x || Mathf.Abs(l.z) >= h.z) continue;
+                float dx = h.x - Mathf.Abs(l.x), dz = h.z - Mathf.Abs(l.z);
+                if (dx < dz) l.x = Mathf.Sign(l.x == 0f ? 1f : l.x) * h.x;
+                else l.z = Mathf.Sign(l.z == 0f ? -1f : l.z) * h.z;
+                float y = p.y;
+                p = t.TransformPoint(l + b.center);
+                p.y = y;
+            }
+            return p;
+        }
+
         public void GatherAt(Vector3 pos)
         {
             gathered = true; gatherPos = pos; gatherPos.y = Floor() + groundOffset + flyHeight;
@@ -152,6 +181,7 @@ namespace ForestLantern
             Vector3 desired = dist > stopDistance ? to.normalized * Mathf.Min(maxSpeed, dist * 1.8f) : Vector3.zero;
             velocity = Vector3.MoveTowards(velocity, desired, acceleration * dt);
             pos += velocity * dt;
+            if (blockers.Count > 0) pos = PushOut(pos, 0.3f);
             transform.position = pos;
 
             float speed = velocity.magnitude;

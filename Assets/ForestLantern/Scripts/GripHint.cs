@@ -11,6 +11,10 @@ namespace ForestLantern
     public class GripHint : MonoBehaviour
     {
         public Candle candle;
+        [Tooltip("大廳用：沒有蠟燭時，提示浮在這個東西上方（例如放硬幣的桌子），還沒拿過硬幣才出現")]
+        public Transform target;
+        [Tooltip("大廳用：給「手離桌子多近」判定的玩家姿勢")]
+        public SidePosture posture;
         public SidePosture.Side side;
         [Tooltip("提示浮在蠟燭上方多高（公尺）")]
         public float height = 0.2f;
@@ -74,22 +78,31 @@ namespace ForestLantern
 
         void LateUpdate()
         {
-            if (candle == null || group == null) return;
+            if ((candle == null && target == null) || group == null) return;
             if (cam == null && Camera.main != null) cam = Camera.main.transform;
-            if (candle.Held) learned[(int)side] = true;
+            if (candle != null && candle.Held) learned[(int)side] = true;
             if (cam == null) return;
 
-            Vector3 c = candle.transform.position;
+            Vector3 c = candle != null ? candle.transform.position : target.position;
             Vector3 d = cam.position - c; d.y = 0f;
             bool near = d.magnitude < showDistance;
-            var p = candle.posture;
+            var p = candle != null ? candle.posture : posture;
             if (!near && p != null && p.HandsTracked)
                 near = Vector3.Distance(p.HandPos(SidePosture.Side.Left), c) < handDistance ||
                        Vector3.Distance(p.HandPos(SidePosture.Side.Right), c) < handDistance;
 
-            var game = LanternGame.Instance;
-            bool show = near && !learned[(int)side] && game != null &&
-                        game.CurrentState == LanternGame.State.Calibrating && candle.Hold == Candle.HoldState.Resting;
+            bool show;
+            if (candle != null)
+            {
+                var game = LanternGame.Instance;
+                show = near && !learned[(int)side] && game != null &&
+                       game.CurrentState == LanternGame.State.Calibrating && candle.Hold == Candle.HoldState.Resting;
+            }
+            else
+            {
+                var lobby = LobbyGame.Instance;
+                show = near && !Coin.EverGrabbed && (lobby == null || !lobby.Started);
+            }
             alpha = Mathf.MoveTowards(alpha, show ? 1f : 0f, 3f * Time.deltaTime);
             group.alpha = alpha;
             if (alpha <= 0.001f) return;

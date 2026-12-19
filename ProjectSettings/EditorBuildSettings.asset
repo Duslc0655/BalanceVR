@@ -6,6 +6,9 @@ EditorBuildSettings:
   serializedVersion: 2
   m_Scenes:
   - enabled: 1
+    path: Assets/ForestLantern/Scenes/Lobby.unity
+    guid: 57467d08110f1b34894415ada144c41f
+  - enabled: 1
     path: Assets/ForestLantern/Scenes/Level1_Sando.unity
     guid: a42499fae793a094b9106481aad01ca0
   - enabled: 1

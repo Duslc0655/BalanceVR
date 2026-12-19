@@ -23,6 +23,9 @@ namespace ForestLantern
         [Tooltip("張開／握拳切換速度")]
         public float poseSpeed = 14f;
 
+        /// <summary>其他東西（例如大廳的硬幣）拿在這隻手上時設 true，手會握起來。</summary>
+        public static readonly bool[] ExternalGrip = new bool[2];
+
         Transform[] bones;
         Quaternion[] openRot;
         float grip;
@@ -62,7 +65,7 @@ namespace ForestLantern
                 foreach (var rr in renderers) if (rr != null) rr.enabled = show;
             }
 
-            grip = Mathf.MoveTowards(grip, candle != null ? 1f : 0f, poseSpeed * Time.deltaTime);
+            grip = Mathf.MoveTowards(grip, candle != null || ExternalGrip[(int)side] ? 1f : 0f, poseSpeed * Time.deltaTime);
             for (int i = 0; i < bones.Length; i++)
                 if (bones[i] != null)
                     bones[i].localRotation = openRot[i] * Quaternion.Euler(curlAngles[i] * grip, 0f, 0f);
