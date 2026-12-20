@@ -227,13 +227,13 @@ namespace ForestLantern
             string why;
             switch (c.OutKind)
             {
-                case SidePosture.Kind.Low: why = side + "手放太低了。\n把蠟燭抬到肩膀高度，並一直保持住。"; break;
-                case SidePosture.Kind.High: why = side + "手抬太高了。\n蠟燭放在肩膀高度就好，肩膀不要往上聳。"; break;
+                case SidePosture.Kind.Low: why = side + "手放太低了。\n把蠟燭抬到胸口高度，並一直保持住。"; break;
+                case SidePosture.Kind.High: why = side + "手抬太高了。\n蠟燭放在胸口高度就好，肩膀不要往上聳。"; break;
                 case SidePosture.Kind.Uneven: why = "兩手高度不一樣。\n" + side + "手跟另一隻手對齊，兩邊一樣高。"; break;
                 case SidePosture.Kind.Shrug: why = side + "肩聳起來了。\n肩膀放鬆往下沉，只用手臂把蠟燭抬住。"; break;
                 case SidePosture.Kind.Lean: why = "身體往" + side + "邊歪了。\n重量平均放在兩腳，身體站直。"; break;
                 case SidePosture.Kind.Bend: why = "身體往前彎了。\n頭抬起來，眼睛看前方的路。"; break;
-                default: why = side + "邊的燭火熄了。\n兩手抬到肩膀高度、左右一樣高，再慢慢走一次。"; break;
+                default: why = side + "邊的燭火熄了。\n兩手抬到胸口高度、左右一樣高，再慢慢走一次。"; break;
             }
             FailReason = c.DroppedOut ? side + "手的蠟燭掉了。\n握把鍵要一直按著，蠟燭才不會掉。"
                 : gust ? "起風時還在走，燭火被吹熄了。\n下次看到「起風了」就停下來站穩。"
@@ -356,13 +356,13 @@ namespace ForestLantern
         {
             var l = leftCandle; var r = rightCandle;
             float total = l.CompSeconds + r.CompSeconds;
-            if (total < 1f) return "兩手一路保持在肩膀高度、左右一樣高，身體也站得直直的。";
+            if (total < 1f) return "兩手一路保持在胸口高度、左右一樣高，身體也站得直直的。";
 
             Candle worse = l.CompSeconds >= r.CompSeconds ? l : r;
             string side = SidePosture.SideLabel(worse.side);
             string habit;
             float s = worse.ShrugSeconds, ln = worse.LeanSeconds, b = worse.BendSeconds;
-            if (s >= ln && s >= b) habit = side + "手容易掉下來或跟另一隻手不一樣高。下次試著把" + side + "手穩穩抬在肩膀高度，肩膀放鬆不要聳。";
+            if (s >= ln && s >= b) habit = side + "手容易掉下來或跟另一隻手不一樣高。下次試著把" + side + "手穩穩抬在胸口高度，肩膀放鬆不要聳。";
             else if (ln >= b) habit = "身體容易往" + side + "邊歪。試著把重量平均放在兩腳，頭頂像被一條線往上拉。";
             else habit = "身體容易往前彎去看蠟燭。眼睛看前方的路就好，蠟燭用餘光看。";
 

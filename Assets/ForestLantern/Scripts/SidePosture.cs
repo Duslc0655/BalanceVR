@@ -7,7 +7,7 @@ namespace ForestLantern
 {
     /// <summary>
     /// 肩膀復健的姿勢判定（左右分開）。Quest 3S 只有頭顯和兩隻手把，所以：
-    ///   手臂高度 = 把蠟燭抬到「眼睛高度往下 targetBelowEye」（約肩膀高度）並保持住，太低或太高都算偏離
+    ///   手臂高度 = 把蠟燭抬到「眼睛高度往下 targetBelowEye」（約胸口高度，比肩低一點）並保持住，太低或太高都算偏離
     ///   兩邊一樣高 = 左右手高度差超過 unevenTolerance，離目標比較遠的那隻手要修正
     /// 頭只影響視角：轉頭、低頭、歪頭都不會扣火力。目標高度用這一關看過的「最高眼睛高度」（站直時的身高）
     /// 往下 targetBelowEye 算，低頭看蠟燭也不會讓目標跟著往下跑。
@@ -24,8 +24,8 @@ namespace ForestLantern
         public Transform rightHand;
 
         [Header("手臂高度（治療師可依患者調整，單位：公尺）")]
-        [Tooltip("目標手部高度：眼睛高度往下多少（0.25 約等於肩膀高度，手臂往前平舉）")]
-        public float targetBelowEye = 0.25f;
+        [Tooltip("目標手部高度：眼睛高度往下多少。0.45 約胸口高度（比肩低一點，手臂往前抬約 60～70 度，展示版）；0.25 約與肩同高")]
+        public float targetBelowEye = 0.45f;
         [Tooltip("手偏離目標高度多少算「到門檻」（低於門檻 deadZone 比例內不扣火）")]
         public float heightTolerance = 0.12f;
         [Tooltip("左右手高度差多少算「到門檻」")]

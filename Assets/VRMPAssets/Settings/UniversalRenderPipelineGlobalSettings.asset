@@ -81,7 +81,7 @@ MonoBehaviour:
       - rid: 1148838416168779795
       - rid: 5122956320211730437
       - rid: 5122956320211730439
-  m_AssetVersion: 10
+  m_AssetVersion: 9
   m_ObsoleteDefaultVolumeProfile: {fileID: 0}
   m_RenderingLayerNames:
   - Light Layer default
