@@ -7,7 +7,7 @@ using UnityEngine;
 namespace ForestLantern.EditorTools
 {
     /// <summary>
-    /// 選單「打包APK > 打包 Quest APK」：只打包點燈人的三關，輸出到桌面的 DianDengRen.apk。
+    /// 選單「打包APK > 打包 Quest APK」：只打包點燈人的開始大廳和三關，輸出到桌面的 DianDengRen.apk。
     /// 打包時暫時把 App 名稱設成「點燈人」、套件 ID 設成固定的 com.umian.diandengren（之後更新才能直接覆蓋安裝），
     /// 打包完還原專案原本的設定，不影響同一個專案裡的其他遊戲。每次打包版本號自動 +1。
     /// </summary>
@@ -19,6 +19,7 @@ namespace ForestLantern.EditorTools
 
         static readonly string[] Scenes =
         {
+            ForestLevelBuilder.LobbyPath,      // 第一個場景＝開機看到的：開始大廳
             ForestLevelBuilder.Level1Path,
             ForestLevelBuilder.Level2Path,
             ForestLevelBuilder.Level3Path,
