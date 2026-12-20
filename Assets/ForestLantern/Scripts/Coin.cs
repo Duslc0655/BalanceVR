@@ -106,12 +106,17 @@ namespace ForestLantern
             }
             for (int i = 0; i < 2; i++)
             {
-                bool down = (i == 0 ? gripLeft : gripRight).IsPressed();
+                // 手把：按住握把鍵；手部追蹤：食指拇指捏合（快捏起來＝選擇，捏起來＝拿起）
+                var pinch = SidePosture.UsingHand((SidePosture.Side)i) ? HandTracking.State(i) : HandTracking.Pinch.Open;
+                bool down = (i == 0 ? gripLeft : gripRight).IsPressed() || pinch == HandTracking.Pinch.Closed;
                 Coin held = null;
                 foreach (var c in all) if (c.heldBy == i) held = c;
                 if (held != null && !down) { held.Release(); continue; }
-                if (held != null || !down || !posture.HandsLive) continue;
+                if (held != null || !posture.HandsLive) continue;
+                if (!down && pinch != HandTracking.Pinch.Near) continue;
+                // 手部追蹤：用捏合點找硬幣（硬幣很小，捏在指尖）
                 Vector3 hp = posture.HandPos((SidePosture.Side)i);
+                if (pinch != HandTracking.Pinch.Open && HandTracking.TryGetPinchPoint(i, out Vector3 pp) && posture.Space != null) hp = posture.Space.TransformPoint(pp);
                 Coin best = null; float bestD = float.MaxValue;
                 foreach (var c in all)
                 {
@@ -119,7 +124,9 @@ namespace ForestLantern
                     float d = Vector3.Distance(hp, c.transform.position);
                     if (d < c.grabRadius && d < bestD) { best = c; bestD = d; }
                 }
-                if (best != null) best.Grab(i);
+                if (best == null) continue;
+                if (down) { SelectPulse.Clear(best); best.Grab(i); }
+                else SelectPulse.Hover(best);
             }
         }
 
@@ -174,7 +181,10 @@ namespace ForestLantern
                 var s = (SidePosture.Side)heldBy;
                 Quaternion r = posture.HandRot(s);
                 // 捏在食指和大拇指之間：手把前方一點、往下一點，硬幣立著
-                transform.SetPositionAndRotation(posture.HandPos(s) + r * new Vector3(0f, -0.02f, 0.035f), r * Quaternion.Euler(90f, 0f, 0f));
+                Vector3 at = posture.HandPos(s) + r * new Vector3(0f, -0.02f, 0.035f);
+                // 手部追蹤：直接放在兩根手指捏住的地方
+                if (SidePosture.UsingHand(s) && HandTracking.TryGetPinchPoint(heldBy, out Vector3 pp) && posture.Space != null) at = posture.Space.TransformPoint(pp);
+                transform.SetPositionAndRotation(at, r * Quaternion.Euler(90f, 0f, 0f));
             }
 
             Vector3 pos = transform.position;

@@ -292,6 +292,88 @@ namespace ForestLantern
             rt.anchoredPosition = success ? new Vector2(-150f, 0f) : Vector2.zero;
             // 放在卡片正下方
             canvas.transform.localPosition = new Vector3(0f, panelBottom - 0.07f, -0.005f);
+            HandPoint();
+        }
+
+        // ---------------------------------------------------------------- 手部追蹤：用手指按鈕
+        // 從肩膀往捏合點拉一條看不見的線，指到哪個按鈕就有游標；手指快捏起來＝選擇（按鈕變亮），捏起來＝按下去。
+
+        Image[] cursors;
+        Button[] hovered = new Button[2];
+        SidePosture handPosture;
+
+        void HandPoint()
+        {
+            if (cursors == null)
+            {
+                cursors = new Image[2];
+                for (int i = 0; i < 2; i++)
+                {
+                    var go = new GameObject("HandCursor" + i, typeof(RectTransform));
+                    go.transform.SetParent(canvas.transform, false);
+                    var img = go.AddComponent<Image>();
+                    img.sprite = ButtonSprite();
+                    img.type = Image.Type.Sliced;
+                    img.color = new Color(1f, 0.97f, 0.88f, 0.9f);
+                    img.raycastTarget = false;
+                    img.rectTransform.sizeDelta = new Vector2(26f, 26f);
+                    go.SetActive(false);
+                    cursors[i] = img;
+                }
+            }
+            if (handPosture == null) handPosture = FindAnyObjectByType<SidePosture>();
+            var cam = Camera.main;
+            Transform space = handPosture != null ? handPosture.Space : null;
+            for (int i = 0; i < 2; i++)
+            {
+                Button now = null;
+                bool showCursor = false;
+                if (cam != null && space != null && HandTracking.TryGetPinchPoint(i, out Vector3 local))
+                {
+                    Vector3 tip = space.TransformPoint(local);
+                    Transform h = cam.transform;
+                    Vector3 flatRight = Vector3.ProjectOnPlane(h.right, Vector3.up).normalized;
+                    Vector3 shoulder = h.position + Vector3.down * 0.18f + flatRight * (i == 0 ? -0.17f : 0.17f);
+                    var ray = new Ray(shoulder, (tip - shoulder).normalized);
+                    var plane = new Plane(canvas.transform.forward, canvas.transform.position);
+                    if (plane.Raycast(ray, out float dist) && dist > 0f)
+                    {
+                        Vector3 hit = ray.GetPoint(dist);
+                        var crt = (RectTransform)canvas.transform;
+                        Vector2 p = crt.InverseTransformPoint(hit);
+                        if (crt.rect.Contains(p))
+                        {
+                            showCursor = true;
+                            cursors[i].rectTransform.anchoredPosition = p;
+                            foreach (var b in new[] { retryButton, nextButton })
+                            {
+                                if (b == null || !b.gameObject.activeInHierarchy) continue;
+                                var brt = (RectTransform)b.transform;
+                                if (brt.rect.Contains((Vector2)brt.InverseTransformPoint(hit))) now = b;
+                            }
+                        }
+                    }
+                }
+                if (cursors[i].gameObject.activeSelf != showCursor) cursors[i].gameObject.SetActive(showCursor);
+                if (showCursor) cursors[i].transform.SetAsLastSibling();
+
+                var pinch = HandTracking.State(i);
+                Button sel = pinch != HandTracking.Pinch.Open ? now : null;   // 快捏起來才算「選擇」
+                if (sel != hovered[i])
+                {
+                    if (hovered[i] != null && hovered[i] != hovered[1 - i]) hovered[i].targetGraphic.CrossFadeColor(Color.white, 0.08f, true, true);
+                    if (sel != null) sel.targetGraphic.CrossFadeColor(sel.colors.highlightedColor, 0.08f, true, true);
+                    hovered[i] = sel;
+                }
+                if (sel != null && HandTracking.ClosedThisFrame(i))
+                {
+                    sel.targetGraphic.CrossFadeColor(sel.colors.pressedColor, 0.05f, true, true);
+                    hovered[i] = null;
+                    sel.onClick.Invoke();
+                }
+                if (cursors[i].gameObject.activeSelf)
+                    cursors[i].rectTransform.sizeDelta = Vector2.one * (pinch == HandTracking.Pinch.Closed ? 18f : pinch == HandTracking.Pinch.Near ? 22f : 28f);
+            }
         }
 
         // ---------------------------------------------------------------- 程式畫的圓角圖（九宮格，可任意拉長）

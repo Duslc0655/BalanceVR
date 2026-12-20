@@ -98,6 +98,8 @@ namespace ForestLantern
         public float StandingEye => eyeRef;
         float lostTimer;
         Transform space;
+        /// <summary>手把／手部追蹤座標所在的 Camera Offset。</summary>
+        public Transform Space => space;
 
         void Awake()
         {
@@ -142,16 +144,15 @@ namespace ForestLantern
 
         void UpdateTracking()
         {
-            bool live = head != null &&
-                        Tracked(XRControllerDevice.leftHand, leftHand) &&
-                        Tracked(XRControllerDevice.rightHand, rightHand) &&
-                        (leftHand.position - rightHand.position).sqrMagnitude > 0.0025f;
+            // 每隻手：有手部追蹤（沒拿手把）就用手掌，否則用手把
+            bool okL = SourcePose(0, XRControllerDevice.leftHand, leftHand, out Vector3 pL, out Quaternion rL);
+            bool okR = SourcePose(1, XRControllerDevice.rightHand, rightHand, out Vector3 pR, out Quaternion rR);
+            bool live = head != null && okL && okR && (pL - pR).sqrMagnitude > 0.0025f;
             HandsLive = live;
             if (live)
             {
-                if (space == null) space = leftHand.parent;
-                handPos[0] = Local(leftHand.position); handPos[1] = Local(rightHand.position);
-                handRot[0] = LocalRot(leftHand.rotation); handRot[1] = LocalRot(rightHand.rotation);
+                handPos[0] = pL; handPos[1] = pR;
+                handRot[0] = rL; handRot[1] = rR;
                 lostTimer = 0f;
                 HandsTracked = true;
             }
@@ -160,6 +161,24 @@ namespace ForestLantern
                 lostTimer += Time.deltaTime;
                 if (lostTimer > trackingLossGrace) HandsTracked = false;
             }
+        }
+
+        /// <summary>這隻手現在是不是用手部追蹤（沒拿手把）。</summary>
+        public static bool UsingHand(Side s) => HandTracking.Tracked((int)s);
+
+        bool SourcePose(int i, XRControllerDevice device, Transform t, out Vector3 pos, out Quaternion rot)
+        {
+            if (space == null && t != null) space = t.parent;
+            if (HandTracking.TryGetPalm(i, out pos, out rot))   // 已經是 Camera Offset 座標
+            {
+                // 手掌的 Y 軸朝手背；轉成跟手把握把一樣（Y 朝上、Z 朝前），蠟燭才會直直拿著
+                rot *= Quaternion.Euler(0f, 0f, i == 0 ? -90f : 90f);
+                return true;
+            }
+            pos = Vector3.zero; rot = Quaternion.identity;
+            if (!Tracked(device, t)) return false;
+            pos = Local(t.position); rot = LocalRot(t.rotation);
+            return true;
         }
 
         Vector3 Local(Vector3 w) => space != null ? space.InverseTransformPoint(w) : w;
@@ -206,7 +225,7 @@ namespace ForestLantern
         {
             reason = "";
             if (head == null) { reason = "找不到頭顯"; return false; }
-            if (!HandsLive) { reason = "請把兩隻手把拿在頭顯看得到的地方"; return false; }
+            if (!HandsLive) { reason = "請把兩隻手（或手把）放在頭顯看得到的地方"; return false; }
             if (Mathf.Abs(HandPos(Side.Left).y - HandPos(Side.Right).y) > 0.06f) { reason = "請讓兩手一樣高"; return false; }
             if (Mathf.Abs(HeadRoll()) > 10f) { reason = "請把頭擺正"; return false; }
             return true;

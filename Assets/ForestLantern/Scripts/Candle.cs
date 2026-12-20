@@ -152,7 +152,7 @@ namespace ForestLantern
         /// <summary>兩隻手都拿著蠟燭。</summary>
         public static bool BothHeld => HeldBy(SidePosture.Side.Left) != null && HeldBy(SidePosture.Side.Right) != null;
 
-        /// <summary>每個畫面只處理一次：握把鍵拿起／放開，電腦測試按 G。</summary>
+        /// <summary>每個畫面只處理一次：握把鍵（或手部追蹤捏合）拿起／放開，電腦測試按 G。</summary>
         static void ProcessInput(SidePosture posture)
         {
             if (inputFrame == Time.frameCount || posture == null) return;
@@ -174,10 +174,14 @@ namespace ForestLantern
             for (int i = 0; i < 2; i++)
             {
                 var s = (SidePosture.Side)i;
-                bool down = (i == 0 ? gripLeft : gripRight).IsPressed();
+                // 手把：按住握把鍵；手部追蹤：食指拇指捏合（快捏起來＝選擇，捏起來＝拿起）
+                bool hand = SidePosture.UsingHand(s);
+                var pinch = hand ? HandTracking.State(i) : HandTracking.Pinch.Open;
+                bool down = (i == 0 ? gripLeft : gripRight).IsPressed() || pinch == HandTracking.Pinch.Closed;
                 var held = HeldBy(s);
                 if (held != null && !down) { held.Release(); continue; }
-                if (held != null || !down || !posture.HandsLive) continue;
+                if (held != null || !posture.HandsLive) continue;
+                if (!down && pinch != HandTracking.Pinch.Near) continue;
                 Vector3 hp = posture.HandPos(s);
                 Candle best = null; float bestD = float.MaxValue;
                 foreach (var c in all)
@@ -186,7 +190,9 @@ namespace ForestLantern
                     float d = Vector3.Distance(hp, c.transform.position - c.transform.up * 0.05f);
                     if (d < c.grabRadius && d < bestD) { best = c; bestD = d; }
                 }
-                if (best != null) best.Grab(s);
+                if (best == null) continue;
+                if (down) { SelectPulse.Clear(best); best.Grab(s); }
+                else SelectPulse.Hover(best);
             }
         }
 

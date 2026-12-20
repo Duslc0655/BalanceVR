@@ -36,6 +36,9 @@ namespace ForestLantern
         CanvasGroup group;
         RectTransform button, ring, finger;
         Image buttonImg, ringImg;
+        // 手部追蹤（沒拿手把）時改成「食指和拇指捏起來」的圖示
+        RectTransform controllerRoot, pinchRoot, pinchIndex, pinchThumb, pinchRing;
+        Image pinchRingImg;
         Transform cam;
         float alpha;
 
@@ -52,6 +55,16 @@ namespace ForestLantern
             group.interactable = false;
             group.blocksRaycasts = false;
 
+            controllerRoot = Group("Controller");
+            pinchRoot = Group("Pinch");
+            parentForMake = pinchRoot;
+            pinchRing = Make("PinchRing", RingSprite(), Vector2.zero, new Vector2(70f, 70f), out pinchRingImg);
+            pinchRingImg.color = new Color(glowColor.r, glowColor.g, glowColor.b, 0f);
+            pinchIndex = Make("Index", FingerSprite(), Vector2.zero, new Vector2(110f, 34f), out _);
+            pinchThumb = Make("Thumb", FingerSprite(), Vector2.zero, new Vector2(84f, 38f), out _);
+            pinchRoot.gameObject.SetActive(false);
+            parentForMake = controllerRoot;
+
             // 手把側面：握把鍵在左手手把的右側、右手手把的左側（手指從內側扣）
             float mirror = side == SidePosture.Side.Left ? 1f : -1f;
             ring = Make("Ring", RingSprite(), new Vector2(26f * mirror, -12f), new Vector2(70f, 70f), out ringImg);
@@ -63,10 +76,21 @@ namespace ForestLantern
             if (mirror < 0f) finger.localScale = new Vector3(-1f, 1f, 1f);
         }
 
+        Transform parentForMake;
+
+        RectTransform Group(string n)
+        {
+            var go = new GameObject(n, typeof(RectTransform));
+            go.transform.SetParent(transform, false);
+            var r = (RectTransform)go.transform;
+            r.sizeDelta = new Vector2(Px, Px);
+            return r;
+        }
+
         RectTransform Make(string n, Sprite s, Vector2 pos, Vector2 sz, out Image img)
         {
             var go = new GameObject(n);
-            go.transform.SetParent(transform, false);
+            go.transform.SetParent(parentForMake != null ? parentForMake : transform, false);
             var r = go.AddComponent<RectTransform>();
             r.sizeDelta = sz;
             r.anchoredPosition = pos;
@@ -116,6 +140,28 @@ namespace ForestLantern
             float ph = Mathf.Repeat(Time.time / period, 1f);
             float press = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(ph < 0.45f ? ph / 0.12f : 1f - (ph - 0.45f) / 0.12f));
             float mirror = side == SidePosture.Side.Left ? 1f : -1f;
+
+            bool pinchMode = HandTracking.Any;
+            if (pinchRoot.gameObject.activeSelf != pinchMode) pinchRoot.gameObject.SetActive(pinchMode);
+            if (controllerRoot.gameObject.activeSelf == pinchMode) controllerRoot.gameObject.SetActive(!pinchMode);
+            if (pinchMode)
+            {
+                // 食指從右上、拇指從右下，指尖在中間碰在一起再張開
+                float open = 1f - press;
+                Vector2 tip = new Vector2(-20f * mirror, 0f);
+                float ia = (28f + 22f * open) * mirror, ta = (-34f - 22f * open) * mirror;
+                float gap = 4f + 26f * open;
+                pinchIndex.localRotation = Quaternion.Euler(0f, 0f, mirror > 0f ? ia : 180f + ia);
+                pinchIndex.anchoredPosition = tip + (Vector2)(Quaternion.Euler(0f, 0f, ia) * new Vector2(55f * mirror, 0f)) + new Vector2(0f, gap * 0.5f);
+                pinchThumb.localRotation = Quaternion.Euler(0f, 0f, mirror > 0f ? ta : 180f + ta);
+                pinchThumb.anchoredPosition = tip + (Vector2)(Quaternion.Euler(0f, 0f, ta) * new Vector2(42f * mirror, 0f)) - new Vector2(0f, gap * 0.5f);
+                pinchRing.anchoredPosition = tip;
+                float pp = Mathf.Repeat(ph, 0.45f) / 0.45f;
+                pinchRing.localScale = Vector3.one * (0.5f + 0.7f * pp);
+                var pc = glowColor; pc.a = press * (1f - pp) * 0.9f;
+                pinchRingImg.color = pc;
+                return;
+            }
             finger.anchoredPosition = new Vector2((66f - 12f * press) * mirror, -12f);
             button.anchoredPosition = new Vector2((26f - 5f * press) * mirror, -12f);
             buttonImg.color = Color.Lerp(Color.white, glowColor, press);
