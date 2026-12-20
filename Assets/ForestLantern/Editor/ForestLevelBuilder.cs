@@ -1529,8 +1529,49 @@ namespace ForestLantern.EditorTools
             light.shadows = LightShadows.None; light.enabled = false;
             var halo = Halo(stand, "StatueHalo", new Vector3(0f, 1.15f, 0f), 1.2f, new Color(1f, 0.7f, 0.4f) * 0.5f);
 
-            // 地上的淡藍光圈：站到這裡點燈
-            var marker = Shape(root.parent, "StatueMarker_" + kind, LowPolyMeshes.Frustum(16, 0.5f, 0.5f, 0.004f), Unlit("StatueMarker", new Color(0.45f, 0.65f, 0.95f)), P(0.95f, -0.1f) + Vector3.up * 0.065f, Vector3.one);
+            // 地上用一圈小石頭和注連繩（草繩＋白色紙垂）圍出點燈的位置，自然不搶戲
+            var marker = new GameObject("StatueMarker_" + kind).transform;
+            marker.SetParent(root.parent, false);
+            marker.SetPositionAndRotation(P(0.95f, -0.1f) + Vector3.up * 0.06f, Quaternion.LookRotation(tangent, Vector3.up));
+            {
+                var pebble = LowPolyMeshes.Blob(6, 4);
+                var pebbleA = Toon("RingPebbleA", new Color(0.58f, 0.58f, 0.56f), 1.6f);
+                var pebbleB = Toon("RingPebbleB", new Color(0.47f, 0.47f, 0.48f), 1.6f);
+                var ringRope = Toon("Rope", new Color(0.9f, 0.8f, 0.55f));
+                var ringPaper = Toon("Shide", new Color(0.98f, 0.97f, 0.94f), 1.2f, new Color(0.15f, 0.15f, 0.14f), 0.1f);
+                var prng = new System.Random(kind.GetHashCode() * 31 + 7);
+                float R = 0.48f;
+                int stones = 14;
+                for (int i = 0; i < stones; i++)
+                {
+                    float a = (i + (float)prng.NextDouble() * 0.3f) / stones * Mathf.PI * 2f;
+                    float r = R + ((float)prng.NextDouble() - 0.5f) * 0.05f;
+                    float sz = 0.08f + (float)prng.NextDouble() * 0.05f;
+                    var st0 = Shape(marker, "Pebble", pebble, i % 3 == 0 ? pebbleB : pebbleA,
+                        new Vector3(Mathf.Cos(a) * r, sz * 0.3f, Mathf.Sin(a) * r), new Vector3(sz, sz * 0.62f, sz * 0.85f));
+                    st0.transform.localRotation = Quaternion.Euler(0f, (float)prng.NextDouble() * 360f, 0f);
+                }
+                // 草繩：沿著石頭上緣繞一圈（一節一節的橢圓，看起來像擰過的繩子）
+                int seg = 28;
+                for (int i = 0; i < seg; i++)
+                {
+                    float a = (i + 0.5f) / seg * Mathf.PI * 2f;
+                    var piece = Shape(marker, "RingRope", pebble, ringRope,
+                        new Vector3(Mathf.Cos(a) * R, 0.065f, Mathf.Sin(a) * R), new Vector3(0.028f, 0.028f, 2f * Mathf.PI * R / seg * 1.35f));
+                    piece.transform.localRotation = Quaternion.LookRotation(new Vector3(-Mathf.Sin(a), 0f, Mathf.Cos(a))) * Quaternion.Euler(0f, 0f, i * 37f);
+                }
+                // 紙垂：四個方向各垂一片 Z 字形白紙
+                for (int k = 0; k < 4; k++)
+                {
+                    float a = (k + 0.125f) / 4f * Mathf.PI * 2f;
+                    var sh = new GameObject("RingShide").transform;
+                    sh.SetParent(marker, false);
+                    sh.localPosition = new Vector3(Mathf.Cos(a) * (R + 0.015f), 0.07f, Mathf.Sin(a) * (R + 0.015f));
+                    sh.localRotation = Quaternion.LookRotation(new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)));
+                    for (int j = 0; j < 3; j++)
+                        Box("Paper", sh, new Vector3((j % 2 == 0 ? 1f : -1f) * 0.012f, -0.012f - j * 0.022f, 0.004f), new Vector3(0.03f, 0.024f, 0.004f), ringPaper);
+                }
+            }
 
             var spawn = new GameObject("SpiritSpawn").transform;
             spawn.SetParent(root, false);
@@ -1546,7 +1587,7 @@ namespace ForestLantern.EditorTools
             st.spiritLanding = landing;
             st.glowParts = glows.ToArray();
             st.statueLight = light;
-            st.marker = marker.GetComponent<Renderer>();
+            st.marker = null;   // 石頭和繩子一直留著，不用點完燈就消失
             st.halo = halo.GetComponent<Renderer>();
             var hintComp = unlitHalo.AddComponent<Bobbing>(); hintComp.height = 0.01f; hintComp.speed = 2f;
             st.sparkles = Sparkles("StatueSparkles", root, new Vector3(0f, 1.1f, 0.2f), 40, 0.8f);
