@@ -1,3 +1,4 @@
+using TMPro;
 using UnityEngine;
 
 namespace ForestLantern
@@ -8,7 +9,7 @@ namespace ForestLantern
     /// </summary>
     public class WindPrompt : MonoBehaviour
     {
-        public TextMesh text;
+        public TMP_Text text;
         public Renderer panel;
         public float distance = 1.6f;
         [Tooltip("在視線上方多高（公尺）")]
@@ -26,12 +27,7 @@ namespace ForestLantern
             mpb = new MaterialPropertyBlock();
             if (text != null)
             {
-                var font = Font.CreateDynamicFontFromOSFont(new[] { "Microsoft JhengHei", "Microsoft YaHei", "Noto Sans CJK TC", "Noto Sans CJK SC", "Noto Sans CJK JP", "PingFang TC", "Arial" }, 48);
-                if (font != null)
-                {
-                    text.font = font;
-                    text.GetComponent<MeshRenderer>().sharedMaterial = TextDepth.For(font);
-                }
+                ForestFonts.Apply(text, ForestFonts.Ui, 0.18f, new Color(0.05f, 0.07f, 0.16f, 0.85f));
                 textCol = text.color;
             }
             if (panel != null && panel.sharedMaterial != null && panel.sharedMaterial.HasProperty("_BaseColor"))

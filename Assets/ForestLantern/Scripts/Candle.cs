@@ -134,6 +134,7 @@ namespace ForestLantern
                 gripLeft = new InputAction("GripLeft", InputActionType.Button, "<XRController>{LeftHand}/{GripButton}");
                 gripRight = new InputAction("GripRight", InputActionType.Button, "<XRController>{RightHand}/{GripButton}");
                 pcGrab = new InputAction("PcGrab", InputActionType.Button, "<Keyboard>/g");
+                pcGrab.AddBinding("<Mouse>/leftButton");   // 電腦測試：滑鼠左鍵拿起／放下兩根蠟燭
             }
             gripLeft.Enable(); gripRight.Enable(); pcGrab.Enable();
         }

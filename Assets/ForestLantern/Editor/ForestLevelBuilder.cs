@@ -1,10 +1,12 @@
 using System.Collections.Generic;
 using System.IO;
+using TMPro;
 using Unity.XR.CoreUtils;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.Video;
 
 namespace ForestLantern.EditorTools
 {
@@ -253,6 +255,36 @@ namespace ForestLantern.EditorTools
         public const string LobbyPath = SceneDir + "/Lobby.unity";
 
         /// <summary>
+        /// 3D 文字（TextMeshPro，向量字，VR 裡任何距離都清楚）。字型在執行時由 ForestFonts 換成遊戲內建的中文字。
+        /// size 是字級（跟 rich text 的 &lt;size=&gt; 同單位）；scale 是物件縮放。
+        /// </summary>
+        /// <summary>拿掉 XR Origin 範例裡的跳躍功能（這個遊戲不需要跳）。</summary>
+        static void RemoveJump(GameObject rig)
+        {
+            foreach (var mb in rig.GetComponentsInChildren<MonoBehaviour>(true))
+                if (mb != null && mb.GetType().Name.Contains("Jump"))
+                    Object.DestroyImmediate(mb);
+        }
+
+        static TextMeshPro Tmp(Transform par, string n, float size, Color col, string text, TextAlignmentOptions align, float scale)
+        {
+            var go = new GameObject(n);
+            go.transform.SetParent(par, false);
+            go.transform.localScale = Vector3.one * scale;
+            var t = go.AddComponent<TextMeshPro>();
+            t.richText = true;
+            t.fontSize = size;
+            t.color = col;
+            t.alignment = align;
+            t.textWrappingMode = TextWrappingModes.NoWrap;
+            t.overflowMode = TextOverflowModes.Overflow;
+            t.rectTransform.sizeDelta = Vector2.zero;
+            t.lineSpacing = 12f;
+            t.text = text;
+            return t;
+        }
+
+        /// <summary>
         /// 開始大廳：玩家面前一塊巨大石板寫遊戲簡介，石板前坐著大招財貓，貓前面有投錢箱。
         /// 右前方小桌上放硬幣，拿一枚投進錢箱就進第一關。
         /// </summary>
@@ -303,6 +335,11 @@ namespace ForestLantern.EditorTools
             for (int x = -3; x <= 3; x++)
                 for (int z = -2; z <= 5; z++)
                     Box("Slab", plaza, new Vector3(x * 0.9f, 0.025f, z * 0.9f + 0.6f), new Vector3(0.86f, 0.05f, 0.86f), (x + z) % 3 == 0 ? stoneB : stoneA);
+            // 石板廣場的地面碰撞（石板表面在 y = 0.05，硬幣掉下來才不會穿進石板裡看不到）
+            var plazaFloor = new GameObject("PlazaFloor").AddComponent<BoxCollider>();
+            plazaFloor.transform.SetParent(plaza, false);
+            plazaFloor.center = new Vector3(0f, -0.15f, 1.95f);
+            plazaFloor.size = new Vector3(7 * 0.9f, 0.4f, 8 * 0.9f);
 
             // ---------------------------------------------------------- 巨大石板（遊戲簡介）
             var slab = new GameObject("IntroStone").transform;
@@ -323,17 +360,7 @@ namespace ForestLantern.EditorTools
                 Box("Shide", slab, new Vector3(i * 0.9f, 5.25f, -0.4f), new Vector3(0.1f, 0.32f, 0.012f), paper);
 
             var ink = new Color(0.16f, 0.12f, 0.14f);
-            TextMesh Txt(Transform par, string n, Color col, string text)
-            {
-                var go = new GameObject(n);
-                go.transform.SetParent(par, false);
-                go.transform.localScale = Vector3.one * 0.01f;
-                var tm = go.AddComponent<TextMesh>();
-                tm.anchor = TextAnchor.MiddleCenter; tm.alignment = TextAlignment.Center;
-                tm.fontSize = 64; tm.characterSize = 0.5f; tm.richText = true; tm.color = col; tm.text = text;
-                tm.lineSpacing = 1.15f;
-                return tm;
-            }
+            TextMeshPro Txt(Transform par, string n, Color col, string text) => Tmp(par, n, 64, col, text, TextAlignmentOptions.Center, 0.01f);
             var face = new GameObject("TextFace").transform;
             face.SetParent(slab, false);
             face.localPosition = new Vector3(0f, 3.95f, -0.31f);   // 字放在石板上半部，招財貓擋不到
@@ -344,7 +371,7 @@ namespace ForestLantern.EditorTools
                 "夜裡的森林參道，石像裡睡著守護神獸。\n" +
                 "雙手各拿一根蠟燭，慢慢走到神社，\n" +
                 "用燭火點亮沿路的石像，召集夥伴。\n\n" +
-                "<color=#9e2e1f>把桌上的硬幣投進招財貓前的錢箱，開始旅程</color>");
+                "<color=#9e2e1f>把桌上的硬幣投進招財貓前的投錢箱，開始旅程</color>");
 
             // ---------------------------------------------------------- 招財貓（坐在石台上，面向玩家）
             var catBase = new GameObject("ManekiNeko").transform;
@@ -381,8 +408,8 @@ namespace ForestLantern.EditorTools
             var label = new GameObject("LabelFace").transform;
             label.SetParent(boxRoot, false);
             label.localPosition = new Vector3(0f, 0.4f, -0.285f);
-            var boxLabel = Txt(label, "Saisen", new Color(0.98f, 0.92f, 0.75f), "賽　錢");
-            boxLabel.transform.localScale = Vector3.one * 0.006f;
+            var boxLabel = Txt(label, "Saisen", new Color(0.98f, 0.92f, 0.75f), "投錢箱");
+            boxLabel.transform.localScale = Vector3.one * 0.016f;
             var slot = new GameObject("CoinSlot");
             slot.transform.SetParent(boxRoot, false);
             slot.transform.localPosition = new Vector3(0f, 0.88f, 0f);
@@ -412,6 +439,7 @@ namespace ForestLantern.EditorTools
             if (originPrefab == null) { Debug.LogError("[點燈人] 找不到 XR Origin 預製物：" + XROriginPrefab); return false; }
             var rig = (GameObject)PrefabUtility.InstantiatePrefab(originPrefab);
             rig.transform.SetPositionAndRotation(startPoint.position, startPoint.rotation);
+            RemoveJump(rig);
             var xrOrigin = rig.GetComponent<XROrigin>();
             var cam = xrOrigin != null && xrOrigin.Camera != null ? xrOrigin.Camera.transform : rig.GetComponentInChildren<Camera>().transform;
             var camComp = cam.GetComponent<Camera>();
@@ -442,7 +470,7 @@ namespace ForestLantern.EditorTools
                 Shape(c.transform, "Disc", LowPolyMeshes.Frustum(16, 0.024f, 0.024f, 0.004f), coinGold, Vector3.zero, Vector3.one);
                 Shape(c.transform, "Hole", LowPolyMeshes.Frustum(10, 0.006f, 0.006f, 0.0045f), coinHole, new Vector3(0f, -0.0002f, 0f), Vector3.one);
                 var bc = c.AddComponent<BoxCollider>();
-                bc.size = new Vector3(0.048f, 0.006f, 0.048f);
+                bc.size = new Vector3(0.048f, 0.012f, 0.048f);
                 bc.center = new Vector3(0f, 0.002f, 0f);
                 c.AddComponent<Coin>().posture = posture;
             }
@@ -459,6 +487,8 @@ namespace ForestLantern.EditorTools
             lobby.box = slotCol;
             lobby.beckon = cat.GetComponentInChildren<Beckon>();
             lobby.sparkles = sparkles;
+            lobby.coinCinematic = AssetDatabase.LoadAssetAtPath<VideoClip>(Root + "/Cinematics/coin_portal.mp4");
+            if (lobby.coinCinematic == null) Debug.LogWarning("[點燈人] 找不到投幣過場影片 " + Root + "/Cinematics/coin_portal.mp4");
             lobby.texts = new[] { intro, boxLabel };
             lobby.textBlock = block;
             lobby.textArea = new Vector2(3.8f, 2.3f);
@@ -735,14 +765,16 @@ namespace ForestLantern.EditorTools
 
             // ---------------------------------------------------------- 玩家
             var startPoint = new GameObject("StartPoint").transform;
-            // 開場面對入口右邊的大石頭，看完操作再左轉走參道
-            Vector3 toRock = RockPos - Vector3.zero; toRock.y = 0f;
-            startPoint.SetPositionAndRotation(Vector3.zero, Quaternion.LookRotation(toRock.normalized, Vector3.up));
+            // 開場直接面對第一座鳥居（跟投幣過場最後穿過鳥居接起來）
+            Vector3 toTorii = route.At(def.torii[0]) - Vector3.zero; toTorii.y = 0f;
+            if (toTorii.sqrMagnitude < 0.01f) toTorii = Vector3.forward;
+            startPoint.SetPositionAndRotation(Vector3.zero, Quaternion.LookRotation(toTorii.normalized, Vector3.up));
 
             var originPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(XROriginPrefab);
             if (originPrefab == null) { Debug.LogError("[點燈人] 找不到 XR Origin 預製物：" + XROriginPrefab); return false; }
             var rig = (GameObject)PrefabUtility.InstantiatePrefab(originPrefab);
             rig.transform.SetPositionAndRotation(startPoint.position, startPoint.rotation);
+            RemoveJump(rig);
             var xrOrigin = rig.GetComponent<XROrigin>();
             var cam = xrOrigin != null && xrOrigin.Camera != null ? xrOrigin.Camera.transform : rig.GetComponentInChildren<Camera>().transform;
             var camComp = cam.GetComponent<Camera>();
@@ -1024,17 +1056,7 @@ namespace ForestLantern.EditorTools
             // 平整的刻字面（稍微淺色，字比較好讀）
             var face = Shape(root, "Face", rb, Toon("RockFace", new Color(0.66f, 0.67f, 0.7f), 0f, new Color(0.06f, 0.06f, 0.08f), 0.2f), new Vector3(0f, 1.25f, -0.18f), new Vector3(2.5f, 1.75f, 0.25f));
 
-            TextMesh Txt(Transform par, string n, int size, Color col, string text)
-            {
-                var go = new GameObject(n);
-                go.transform.SetParent(par, false);
-                go.transform.localScale = Vector3.one * 0.01f;
-                var tm = go.AddComponent<TextMesh>();
-                tm.anchor = TextAnchor.MiddleCenter; tm.alignment = TextAlignment.Center;
-                tm.fontSize = size; tm.characterSize = 0.5f; tm.richText = true; tm.color = col; tm.text = text;
-                tm.lineSpacing = 1.1f;
-                return tm;
-            }
+            TextMeshPro Txt(Transform par, string n, int size, Color col, string text) => Tmp(par, n, size, col, text, TextAlignmentOptions.Center, 0.01f);
             Transform Anchor(string n, Vector3 pos)
             {
                 var a = new GameObject(n + "Face").transform;
@@ -1079,14 +1101,7 @@ namespace ForestLantern.EditorTools
         static void BuildWindPrompt()
         {
             var root = new GameObject("WindPrompt").transform;
-            var textGo = new GameObject("Text");
-            textGo.transform.SetParent(root, false);
-            textGo.transform.localPosition = new Vector3(0f, 0.065f, 0f);
-            textGo.transform.localScale = Vector3.one * 0.011f;
-            var tm = textGo.AddComponent<TextMesh>();
-            tm.anchor = TextAnchor.UpperCenter; tm.alignment = TextAlignment.Center;
-            tm.fontSize = 48; tm.characterSize = 0.5f; tm.richText = true; tm.color = new Color(1f, 0.96f, 0.86f);
-            tm.text = "<b>起風了　站立不動</b>\n<size=40>保持蠟燭穩定</size>";
+            var tm = Tmp(root, "Text", 48, new Color(1f, 0.96f, 0.86f), "<b>起風了　站立不動</b>\n<size=38>保持蠟燭穩定</size>", TextAlignmentOptions.Center, 0.011f);
             var panel = Shape(root, "Panel", quad, Transparent("WindPromptPanel", new Color(0.08f, 0.1f, 0.2f, 0.6f)), new Vector3(0f, 0f, 0.01f), new Vector3(0.62f, 0.17f, 1f));
             var wp = root.gameObject.AddComponent<WindPrompt>();
             wp.text = tm;
@@ -1098,17 +1113,9 @@ namespace ForestLantern.EditorTools
             var root = new GameObject("HUD").transform;
             root.position = new Vector3(0f, 1.55f, 1.3f);
 
-            var textGo = new GameObject("Text");
-            textGo.transform.SetParent(root, false);
-            textGo.transform.localPosition = new Vector3(0f, 0.18f, 0f);
-            textGo.transform.localScale = Vector3.one * 0.01f;
-            var tm = textGo.AddComponent<TextMesh>();
-            tm.anchor = TextAnchor.UpperCenter; tm.alignment = TextAlignment.Center;
-            tm.fontSize = 48; tm.characterSize = 0.5f; tm.richText = true; tm.color = new Color(0.25f, 0.16f, 0.11f);
-            tm.text = "點燈人";
-
-            var panel = Shape(root, "Panel", quad, Transparent("HudPaper", new Color(0.97f, 0.93f, 0.84f, 0.95f)), new Vector3(0f, 0f, 0.01f), new Vector3(1f, 0.4f, 1f));
-            // Quad 正面朝 -Z，HUD 的文字也朝 -Z（面向玩家），所以不用轉
+            // 文字朝 -Z（面向玩家）；卡片底、按鈕由 ForestHud 在執行時產生
+            var tm = Tmp(root, "Text", 48, new Color(0.23f, 0.16f, 0.11f), "", TextAlignmentOptions.Top, 0.01f);
+            tm.transform.localPosition = new Vector3(0f, 0.18f, 0f);
 
             var flowerMat = Unlit("HudFlower", new Color(1f, 0.55f, 0.7f));
             var flowers = new Renderer[3];
@@ -1122,8 +1129,8 @@ namespace ForestLantern.EditorTools
             var hud = root.gameObject.AddComponent<ForestHud>();
             hud.game = game;
             hud.text = tm;
-            hud.panel = panel.GetComponent<Renderer>();
-            hud.frame = Shape(root, "Frame", quad, Transparent("HudFrame", new Color(0.72f, 0.24f, 0.16f, 0.95f)), new Vector3(0f, 0f, 0.012f), new Vector3(1.1f, 0.5f, 1f)).GetComponent<Renderer>();
+            hud.panel = null;
+            hud.frame = null;
             hud.flowers = flowers;
         }
 
@@ -1576,6 +1583,7 @@ namespace ForestLantern.EditorTools
             var comp = spiritRoot.gameObject.AddComponent<Companion>();
             comp.followOffset = followOffset;
             comp.flyHeight = FlyHeight(kind);
+            comp.ghostMaterial = GhostMat();
             spiritRoot.gameObject.SetActive(false);
             st.spirit = comp;
             return st;
@@ -2309,7 +2317,7 @@ namespace ForestLantern.EditorTools
             foreach (var r in env.GetComponentsInChildren<MeshRenderer>(true))
             {
                 if (r.GetComponentInParent<Bobbing>(true) != null || r.GetComponentInParent<GoalShrine>(true) != null) continue;
-                if (r.GetComponent<TextMesh>() != null) continue;   // 文字會變，不能合批
+                if (r.GetComponent<TMP_Text>() != null) continue;   // 文字會變，不能合批
                 if (r.GetComponentInParent<Beckon>(true) != null) continue;   // 招財貓的手會動
                 if (r.transform.name == "GoalGlow" || IsUnder(r.transform, "Statues") || r.name == "DishFlame" || r.name.Contains("Halo") || IsUnder(r.transform, "TutorialBoard")) continue;
                 GameObjectUtility.SetStaticEditorFlags(r.gameObject, flags);
@@ -2416,6 +2424,17 @@ namespace ForestLantern.EditorTools
             m.SetFloat("_Softness", softness);
             m.SetFloat("_Billboard", billboard ? 1f : 0f);
             m.enableInstancing = !billboard;
+            return Done(m);
+        }
+
+        /// <summary>召喚時的靈魂分身：半透明、邊緣發亮的金黃色。</summary>
+        static Material GhostMat()
+        {
+            var m = GetMat("SpiritGhost", "ForestLantern/Ghost", null);
+            if (m == null) return null;
+            Set(m, "_Color", new Color(1f, 0.76f, 0.28f) * 1.4f);   // 金黃色
+            m.SetFloat("_Alpha", 1f);
+            m.SetFloat("_Rim", 2.2f);
             return Done(m);
         }
 

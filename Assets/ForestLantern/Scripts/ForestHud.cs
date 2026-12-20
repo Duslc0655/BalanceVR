@@ -1,21 +1,25 @@
 using System.Text;
+using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
 namespace ForestLantern
 {
     /// <summary>
-    /// 柔和跟隨視線的資訊面板（不是黏在臉上，比較不暈）。走路時只在需要時出現一句提示，讓玩家專心看燭火和風景。
-    /// 抵達終點後顯示精靈卡片：花朵、練到的部位、姿勢評語、和上次比較。
+    /// 柔和跟隨視線的結算卡片（不是黏在臉上，比較不暈）。走路時不顯示，讓玩家專心看燭火和風景。
+    /// 抵達終點：米白和紙卡片、朱紅細框，大標題「成功！」，三個條件各配一朵花（達成就亮）、同行精靈。
+    /// 失敗：上方「阿…你失衡了」標題圖，下面寫原因。卡片下方是圓角按鈕（手把射線點，或按 A／B）。
+    /// 字型用遊戲內建的粉圓（TextMeshPro，任何距離都清楚）。
     /// </summary>
     public class ForestHud : MonoBehaviour
     {
         public LanternGame game;
-        public TextMesh text;
+        public TMP_Text text;
+        [Tooltip("（舊版面板，已改用卡片，可留空）")]
         public Renderer panel;
-        [Tooltip("面板外圈的朱紅色框")]
+        [Tooltip("（舊版外框，已改用卡片，可留空）")]
         public Renderer frame;
-        [Tooltip("三朵花，依序點亮")]
+        [Tooltip("三朵花，各對應一個條件")]
         public Renderer[] flowers;
         public float distance = 1.3f;
         public float heightOffset = -0.05f;
@@ -25,37 +29,47 @@ namespace ForestLantern
         public float resultHeight = 0.12f;
         [Tooltip("結算頁文字放大倍率")]
         public float resultTextScale = 1.5f;
+        [Tooltip("卡片在文字四周留白（公尺）")]
+        public Vector2 cardPadding = new Vector2(0.08f, 0.06f);
         [Header("失敗標題圖")]
         [Tooltip("失敗畫面上方的標題圖（「阿…你失衡了」），留空時從 Resources/FailTitle 讀取")]
         public Texture2D failTitle;
         [Tooltip("標題圖的寬度（公尺）")]
         public float failTitleWidth = 0.75f;
 
+        static readonly Color ink = new Color(0.23f, 0.16f, 0.11f);
+        static readonly Color paperCol = new Color(0.98f, 0.95f, 0.88f, 0.97f);
+        static readonly Color vermilion = new Color(0.75f, 0.27f, 0.18f);
+        static readonly Color flowerOn = new Color(1f, 0.58f, 0.72f);
+        static readonly Color flowerOff = new Color(0.62f, 0.58f, 0.56f);
+
         SpriteRenderer failTitleRenderer;
         float failTitleHeight;
-
         Vector3 textBaseScale;
         bool finishedLayout;
 
         readonly StringBuilder sb = new StringBuilder();
         MaterialPropertyBlock mpb;
         Transform cam;
-        static readonly Color flowerOn = new Color(1f, 0.62f, 0.75f);
-        static readonly Color flowerOff = new Color(0.35f, 0.33f, 0.36f);
+
+        // 卡片（世界座標的 UI，1 單位 = 1 公釐）
+        Canvas cardCanvas;
+        RectTransform cardRect;
+        const float CanvasScale = 0.001f;
+        static Sprite paperSprite, buttonSprite;
 
         void Start()
         {
             mpb = new MaterialPropertyBlock();
             if (text != null)
             {
-                var font = Font.CreateDynamicFontFromOSFont(new[] { "Microsoft JhengHei", "Microsoft YaHei", "Noto Sans CJK TC", "Noto Sans CJK SC", "Noto Sans CJK JP", "PingFang TC", "Arial" }, 48);
-                if (font != null)
-                {
-                    text.font = font;
-                    text.GetComponent<MeshRenderer>().sharedMaterial = TextDepth.For(font);
-                }
+                ForestFonts.Apply(text, ForestFonts.Ui);
+                text.color = ink;
+                textBaseScale = text.transform.localScale;
             }
-            if (text != null) textBaseScale = text.transform.localScale;
+            if (panel != null) panel.enabled = false;
+            if (frame != null) frame.enabled = false;
+            BuildCard();
             BuildButtons();
             BuildFailTitle();
             Follow(true);
@@ -73,41 +87,35 @@ namespace ForestLantern
             Follow(false);
 
             sb.Clear();
-            bool showPanel = true;
             bool showFlowers = false;
+            bool[] met = null;
             switch (game.CurrentState)
             {
-                case LanternGame.State.Calibrating:
-                    // 開場說明在起點的立札上，這裡不顯示
-                    showPanel = false;
-                    break;
-
-                case LanternGame.State.Walking:
-                    // 遊玩時保持畫面乾淨：只看燭火、石像和精靈，不顯示文字
-                    showPanel = false;
-                    break;
-
                 case LanternGame.State.Finished:
-                    // 成功：三朵花各對應一個條件，加上這關一起走的精靈
+                    // 成功：大標題，三個條件各配一朵花（行首留兩格給花），加上這關一起走的精靈
                     showFlowers = true;
-                    sb.AppendLine("<b>成功！　第 " + game.levelNumber + " 關　" + game.levelTitle + "</b>");
-                    sb.AppendLine("<size=38>" + Check(game.StatuesLit >= game.StatueTotal) + " 點亮三座石像（" + game.StatuesLit + " / " + game.StatueTotal + "）</size>");
-                    sb.AppendLine("<size=38>" + Check(game.TotalEpisodes <= game.compensationLimit) + " 代償不超過 " + game.compensationLimit + " 次（這次 " + game.TotalEpisodes + " 次）</size>");
-                    sb.AppendLine("<size=38>" + Check(game.SteadyFlame) + " 燭火一路保持旺盛</size>");
-                    sb.AppendLine("<size=38><color=#b0452f>同行精靈</color>　" + (string.IsNullOrEmpty(game.LitSpiritNames) ? "這次沒有精靈同行" : game.LitSpiritNames) + "</size>");
+                    met = new[] { game.StatuesLit >= game.StatueTotal, game.TotalEpisodes <= game.compensationLimit, game.SteadyFlame };
+                    sb.AppendLine("<size=72><color=#bf4530><b>成功！</b></color></size>");
+                    sb.AppendLine("<size=34><color=#8a6a55>第 " + game.levelNumber + " 關　" + game.levelTitle + "</color></size>");
+                    sb.AppendLine("<size=38>　　點亮三座石像（" + game.StatuesLit + " / " + game.StatueTotal + "）</size>");
+                    sb.AppendLine("<size=38>　　代償不超過 " + game.compensationLimit + " 次（這次 " + game.TotalEpisodes + " 次）</size>");
+                    sb.AppendLine("<size=38>　　燭火一路保持旺盛</size>");
+                    sb.Append("<size=34><color=#bf4530>同行精靈</color>　" + (string.IsNullOrEmpty(game.LitSpiritNames) ? "這次沒有精靈同行" : game.LitSpiritNames) + "</size>");
                     break;
 
                 case LanternGame.State.Failed:
-                    if (failTitleRenderer == null) sb.AppendLine("<b>燭火熄滅了</b>");
-                    sb.AppendLine("<size=36>" + game.FailReason + "</size>");
+                    if (failTitleRenderer == null) sb.AppendLine("<size=60><color=#bf4530><b>燭火熄滅了</b></color></size>");
+                    sb.Append("<size=38>" + game.FailReason + "</size>");
                     if (!string.IsNullOrEmpty(game.LitSpiritNames))
-                        sb.AppendLine("<size=34><color=#b0452f>剛剛陪你的精靈</color>　" + game.LitSpiritNames + "</size>");
+                        sb.Append("\n<size=32><color=#bf4530>剛剛陪你的精靈</color>　" + game.LitSpiritNames + "</size>");
                     break;
             }
-            text.text = sb.ToString();
-            if (panel != null) panel.enabled = showPanel && sb.Length > 0;
-            if (frame != null) frame.enabled = showPanel && sb.Length > 0;
-            FitPanel();
+            string s = sb.ToString();
+            if (text.text != s) text.text = s;
+            bool show = s.Length > 0;
+            if (text.gameObject.activeSelf != show) text.gameObject.SetActive(show);
+            if (cardCanvas != null && cardCanvas.gameObject.activeSelf != show) cardCanvas.gameObject.SetActive(show);
+            if (show) FitCard(showFlowers);
             UpdateButtons();
             if (failTitleRenderer != null)
             {
@@ -121,47 +129,55 @@ namespace ForestLantern
                 for (int i = 0; i < flowers.Length; i++)
                 {
                     if (flowers[i] == null) continue;
-                    flowers[i].gameObject.SetActive(showFlowers);
-                    if (!showFlowers) continue;
-                    if (mpb == null) mpb = new MaterialPropertyBlock();
+                    bool on = showFlowers && i < 3;
+                    if (flowers[i].gameObject.activeSelf != on) flowers[i].gameObject.SetActive(on);
+                    if (!on) continue;
+                    bool ok = met != null && met[i];
                     flowers[i].GetPropertyBlock(mpb);
-                    Color c = i < game.Flowers ? flowerOn : flowerOff;
+                    Color c = ok ? flowerOn : flowerOff;
                     mpb.SetColor("_BaseColor", c); mpb.SetColor("_Color", c);
                     flowers[i].SetPropertyBlock(mpb);
-                    flowers[i].transform.localRotation = Quaternion.Euler(0f, 0f, i < game.Flowers ? Time.time * 20f : 0f);
+                    flowers[i].transform.localRotation = Quaternion.Euler(0f, 0f, ok ? Time.time * 20f : 0f);
+                    flowers[i].transform.localScale = Vector3.one * (ok ? 0.075f : 0.055f);
                 }
         }
 
         float panelTop, panelBottom;
 
-        /// <summary>面板大小跟著文字，花朵排在面板上緣。</summary>
-        void FitPanel()
+        /// <summary>卡片大小跟著文字；花排在三個條件那幾行的行首。</summary>
+        void FitCard(bool placeFlowers)
         {
-            var tr = text.GetComponent<MeshRenderer>();
-            if (tr == null) return;
-            Bounds b = tr.localBounds;
+            text.ForceMeshUpdate();
+            Bounds b = text.textBounds;
             Transform tt = text.transform;
             Vector3 center = tt.localPosition + Vector3.Scale(b.center, tt.localScale);
             Vector3 size = Vector3.Scale(b.size, tt.localScale);
-            if (panel != null)
+            Vector2 card = new Vector2(size.x + cardPadding.x * 2f, size.y + cardPadding.y * 2f);
+            if (cardRect != null)
             {
-                panel.transform.localPosition = new Vector3(center.x, center.y, 0.01f);
-                panel.transform.localScale = new Vector3(size.x + 0.1f, size.y + 0.08f, 1f);
+                cardRect.localPosition = new Vector3(center.x, center.y, 0.008f);
+                cardRect.sizeDelta = card / CanvasScale;
             }
-            if (frame != null)
+            panelTop = center.y + card.y * 0.5f + 0.02f;
+            panelBottom = center.y - card.y * 0.5f;
+
+            if (!placeFlowers || flowers == null) return;
+            var info = text.textInfo;
+            for (int i = 0; i < flowers.Length && i < 3; i++)
             {
-                frame.transform.localPosition = new Vector3(center.x, center.y, 0.012f);
-                frame.transform.localScale = new Vector3(size.x + 0.14f, size.y + 0.12f, 1f);
+                if (flowers[i] == null) continue;
+                int li = 2 + i;
+                if (li >= info.lineCount) break;
+                var line = info.lineInfo[li];
+                // 行首兩個全形空白的中間
+                var first = info.characterInfo[line.firstCharacterIndex];
+                float em = Mathf.Max(0.01f, first.xAdvance - first.origin);   // 一個全形空白的寬度
+                Vector3 p = new Vector3(first.origin + em, (line.ascender + line.descender) * 0.5f, 0f);
+                flowers[i].transform.localPosition = tt.localPosition + Vector3.Scale(p, tt.localScale) + new Vector3(0f, 0f, -0.01f);
             }
-            panelTop = center.y + size.y * 0.5f + 0.03f;
-            panelBottom = center.y - size.y * 0.5f - 0.06f;
-            if (flowers != null)
-                for (int i = 0; i < flowers.Length; i++)
-                    if (flowers[i] != null)
-                        flowers[i].transform.localPosition = new Vector3((i - (flowers.Length - 1) * 0.5f) * 0.13f, panelTop + 0.07f, 0f);
         }
 
-        /// <summary>失敗畫面的標題圖，放在面板正上方。</summary>
+        /// <summary>失敗畫面的標題圖，放在卡片正上方。</summary>
         void BuildFailTitle()
         {
             if (failTitle == null) failTitle = Resources.Load<Texture2D>("FailTitle");
@@ -169,9 +185,27 @@ namespace ForestLantern
             var go = new GameObject("FailTitle");
             go.transform.SetParent(transform, false);
             failTitleRenderer = go.AddComponent<SpriteRenderer>();
+            failTitleRenderer.sortingOrder = 2;
             float ppu = failTitle.width / Mathf.Max(0.05f, failTitleWidth);
             failTitleRenderer.sprite = Sprite.Create(failTitle, new Rect(0f, 0f, failTitle.width, failTitle.height), new Vector2(0.5f, 0.5f), ppu);
             failTitleHeight = failTitle.height / ppu;
+            go.SetActive(false);
+        }
+
+        void BuildCard()
+        {
+            var go = new GameObject("Card");
+            go.transform.SetParent(transform, false);
+            go.transform.localScale = Vector3.one * CanvasScale;
+            cardCanvas = go.AddComponent<Canvas>();
+            cardCanvas.renderMode = RenderMode.WorldSpace;
+            cardCanvas.sortingOrder = -1;   // 在文字和花後面
+            cardRect = (RectTransform)go.transform;
+            var img = go.AddComponent<Image>();
+            img.sprite = PaperSprite();
+            img.type = Image.Type.Sliced;
+            img.color = paperCol;
+            img.raycastTarget = false;
             go.SetActive(false);
         }
 
@@ -179,58 +213,67 @@ namespace ForestLantern
 
         Canvas canvas;
         Button retryButton, nextButton;
-        Text nextLabel;
-        Font uiFont;
+        TMP_Text nextLabel;
 
         void BuildButtons()
         {
-            uiFont = text != null ? text.font : null;
             var go = new GameObject("ResultButtons");
             go.transform.SetParent(transform, false);
-            go.transform.localScale = Vector3.one * 0.001f;
+            go.transform.localScale = Vector3.one * CanvasScale;
             canvas = go.AddComponent<Canvas>();
             canvas.renderMode = RenderMode.WorldSpace;
             canvas.worldCamera = Camera.main;
+            canvas.sortingOrder = 3;
             ((RectTransform)go.transform).sizeDelta = new Vector2(640f, 120f);
             go.AddComponent<GraphicRaycaster>();
             var tdr = System.Type.GetType("UnityEngine.XR.Interaction.Toolkit.UI.TrackedDeviceGraphicRaycaster, Unity.XR.Interaction.Toolkit");
             if (tdr != null) go.AddComponent(tdr);
 
-            retryButton = MakeButton(go.transform, "Retry", "再走一次", new Vector2(-160f, 0f), new Color(0.45f, 0.42f, 0.4f), out _);
-            nextButton = MakeButton(go.transform, "Next", "下個步道", new Vector2(160f, 0f), new Color(0.78f, 0.27f, 0.18f), out nextLabel);
-            retryButton.onClick.AddListener(() => { if (game != null) game.Restart(); });
-            nextButton.onClick.AddListener(() => { if (game != null) game.NextLevel(); });
+            retryButton = MakeButton(go.transform, "Retry", "再走一次", new Vector2(-150f, 0f), new Color(0.47f, 0.43f, 0.4f), out _);
+            nextButton = MakeButton(go.transform, "Next", "下個步道", new Vector2(150f, 0f), vermilion, out nextLabel);
+            retryButton.onClick.AddListener(() => { Haptics.PulseBoth(0.3f, 0.08f); if (game != null) game.Restart(); });
+            nextButton.onClick.AddListener(() => { Haptics.PulseBoth(0.3f, 0.08f); if (game != null) game.NextLevel(); });
             canvas.gameObject.SetActive(false);
         }
 
-        Button MakeButton(Transform parent, string name, string label, Vector2 pos, Color color, out Text labelText)
+        Button MakeButton(Transform parent, string name, string label, Vector2 pos, Color color, out TMP_Text labelText)
         {
             var go = new GameObject(name);
             go.transform.SetParent(parent, false);
             var rt = go.AddComponent<RectTransform>();
-            rt.sizeDelta = new Vector2(280f, 100f);
+            rt.sizeDelta = new Vector2(260f, 92f);
             rt.anchoredPosition = pos;
             var img = go.AddComponent<Image>();
+            img.sprite = ButtonSprite();
+            img.type = Image.Type.Sliced;
             img.color = color;
             var btn = go.AddComponent<Button>();
             var cb = btn.colors;
             cb.normalColor = Color.white;
-            cb.highlightedColor = new Color(1.15f, 1.15f, 1.15f);
-            cb.pressedColor = new Color(0.8f, 0.8f, 0.8f);
+            cb.highlightedColor = new Color(1.18f, 1.12f, 1.05f);
+            cb.selectedColor = Color.white;
+            cb.pressedColor = new Color(0.78f, 0.74f, 0.72f);
+            cb.fadeDuration = 0.08f;
             btn.colors = cb;
+            // 手把射線指到按鈕上時輕輕震一下
+            var trig = go.AddComponent<UnityEngine.EventSystems.EventTrigger>();
+            var enter = new UnityEngine.EventSystems.EventTrigger.Entry { eventID = UnityEngine.EventSystems.EventTriggerType.PointerEnter };
+            enter.callback.AddListener(_ => Haptics.PulseBoth(0.12f, 0.03f));
+            trig.triggers.Add(enter);
 
             var tgo = new GameObject("Label");
             tgo.transform.SetParent(go.transform, false);
             var trt = tgo.AddComponent<RectTransform>();
             trt.anchorMin = Vector2.zero; trt.anchorMax = Vector2.one;
             trt.offsetMin = trt.offsetMax = Vector2.zero;
-            labelText = tgo.AddComponent<Text>();
-            labelText.text = label;
-            labelText.alignment = TextAnchor.MiddleCenter;
-            labelText.fontSize = 46;
-            labelText.color = new Color(1f, 0.97f, 0.9f);
-            labelText.font = uiFont != null ? uiFont : Font.CreateDynamicFontFromOSFont("Arial", 46);
-            labelText.raycastTarget = false;
+            var t = tgo.AddComponent<TextMeshProUGUI>();
+            ForestFonts.Apply(t, ForestFonts.Ui);
+            t.text = label;
+            t.alignment = TextAlignmentOptions.Center;
+            t.fontSize = 40;
+            t.color = new Color(1f, 0.97f, 0.9f);
+            t.raycastTarget = false;
+            labelText = t;
             return btn;
         }
 
@@ -246,14 +289,66 @@ namespace ForestLantern
             nextButton.gameObject.SetActive(success);
             if (nextLabel != null) nextLabel.text = game.HasNextLevel ? "下個步道" : "回到第一條";
             var rt = (RectTransform)retryButton.transform;
-            rt.anchoredPosition = success ? new Vector2(-160f, 0f) : Vector2.zero;
-            // 放在面板正下方
-            canvas.transform.localPosition = new Vector3(0f, panelBottom - 0.08f, -0.005f);
+            rt.anchoredPosition = success ? new Vector2(-150f, 0f) : Vector2.zero;
+            // 放在卡片正下方
+            canvas.transform.localPosition = new Vector3(0f, panelBottom - 0.07f, -0.005f);
         }
 
-        static string FormatTime(float t) => Mathf.FloorToInt(t / 60f) + ":" + Mathf.FloorToInt(t % 60f).ToString("00");
+        // ---------------------------------------------------------------- 程式畫的圓角圖（九宮格，可任意拉長）
 
-        static string Check(bool ok) => ok ? "<color=#d0506e>●</color>" : "<color=#b4aaa2>○</color>";
+        /// <summary>米白和紙：圓角、淡淡的紙纖維、內圈一條朱紅細線。</summary>
+        static Sprite PaperSprite()
+        {
+            if (paperSprite != null) return paperSprite;
+            const int N = 128, R = 28;
+            var tex = new Texture2D(N, N, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, name = "HudPaper" };
+            var px = new Color32[N * N];
+            var rnd = new System.Random(7);
+            for (int y = 0; y < N; y++)
+                for (int x = 0; x < N; x++)
+                {
+                    float d = RoundRect(x + 0.5f, y + 0.5f, N, N, R);           // 負 = 在裡面
+                    float a = Mathf.Clamp01(0.5f - d);
+                    float fiber = 0.97f + (float)rnd.NextDouble() * 0.03f;
+                    Color c = new Color(fiber, fiber, fiber, a);
+                    // 內圈朱紅細線（離邊 10px）
+                    float line = Mathf.Clamp01(1.5f - Mathf.Abs(d + 10f));
+                    c = Color.Lerp(c, new Color(0.78f, 0.3f, 0.2f, a), line * 0.9f);
+                    px[y * N + x] = c;
+                }
+            tex.SetPixels32(px);
+            tex.Apply();
+            paperSprite = Sprite.Create(tex, new Rect(0, 0, N, N), new Vector2(0.5f, 0.5f), 100f, 0, SpriteMeshType.FullRect, new Vector4(40, 40, 40, 40));
+            return paperSprite;
+        }
+
+        /// <summary>按鈕：圓角膠囊（白色，用 Image 顏色上色），底部一點陰影。</summary>
+        static Sprite ButtonSprite()
+        {
+            if (buttonSprite != null) return buttonSprite;
+            const int N = 96, R = 40;
+            var tex = new Texture2D(N, N, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, name = "HudButton" };
+            var px = new Color32[N * N];
+            for (int y = 0; y < N; y++)
+                for (int x = 0; x < N; x++)
+                {
+                    float d = RoundRect(x + 0.5f, y + 0.5f, N, N, R);
+                    float a = Mathf.Clamp01(0.5f - d);
+                    float shade = y < 14 ? 0.82f : 1f;   // 下緣稍暗，像有厚度
+                    px[y * N + x] = new Color(shade, shade, shade, a);
+                }
+            tex.SetPixels32(px);
+            tex.Apply();
+            buttonSprite = Sprite.Create(tex, new Rect(0, 0, N, N), new Vector2(0.5f, 0.5f), 100f, 0, SpriteMeshType.FullRect, new Vector4(44, 44, 44, 44));
+            return buttonSprite;
+        }
+
+        static float RoundRect(float x, float y, int w, int h, float r)
+        {
+            float qx = Mathf.Abs(x - w * 0.5f) - (w * 0.5f - r - 1f);
+            float qy = Mathf.Abs(y - h * 0.5f) - (h * 0.5f - r - 1f);
+            return new Vector2(Mathf.Max(qx, 0f), Mathf.Max(qy, 0f)).magnitude + Mathf.Min(Mathf.Max(qx, qy), 0f) - r;
+        }
 
         static string Wrap(string s, int width)
         {

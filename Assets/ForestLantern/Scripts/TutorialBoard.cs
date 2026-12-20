@@ -1,3 +1,4 @@
+using TMPro;
 using UnityEngine;
 
 namespace ForestLantern
@@ -11,16 +12,16 @@ namespace ForestLantern
         public LanternGame game;
 
         [Header("大石頭")]
-        public TextMesh title;
-        public TextMesh body;
+        public TMP_Text title;
+        public TMP_Text body;
         [Tooltip("包住標題和內文的節點，整塊縮放置中")]
         public Transform mainBlock;
         [Tooltip("大石頭可以寫字的範圍（寬、高，公尺），已扣掉留邊")]
         public Vector2 mainArea = new Vector2(2f, 1.2f);
 
         [Header("小石頭")]
-        public TextMesh controls;
-        public TextMesh status;
+        public TMP_Text controls;
+        public TMP_Text status;
         public Transform controlsBlock;
         public Vector2 controlsArea = new Vector2(0.9f, 0.62f);
 
@@ -32,13 +33,9 @@ namespace ForestLantern
 
         void Start()
         {
-            var font = Font.CreateDynamicFontFromOSFont(new[] { "Microsoft JhengHei", "Microsoft YaHei", "Noto Sans CJK TC", "Noto Sans CJK SC", "Noto Sans CJK JP", "PingFang TC", "Arial" }, 64);
+            // 石頭上的字用手寫楷書，淡淡的亮色描邊像刻字的邊緣，夜裡比較好讀
             foreach (var t in new[] { title, body, controls, status })
-            {
-                if (t == null || font == null) continue;
-                t.font = font;
-                t.GetComponent<MeshRenderer>().sharedMaterial = TextDepth.For(font);
-            }
+                ForestFonts.Apply(t, ForestFonts.Story, 0.08f, new Color(0.92f, 0.92f, 0.95f, 0.45f));
         }
 
         string controlsBase = "";
@@ -84,16 +81,17 @@ namespace ForestLantern
             if (block == null) return;
             block.localScale = Vector3.one;
             block.localPosition = Vector3.zero;
-            var rs = block.GetComponentsInChildren<MeshRenderer>();
+            var ts = block.GetComponentsInChildren<TMP_Text>();
             bool any = false;
             Bounds b = default;
             var parent = block.parent;
-            foreach (var r in rs)
+            foreach (var r in ts)
             {
-                var tm = r.GetComponent<TextMesh>();
-                if (tm == null || string.IsNullOrEmpty(tm.text)) continue;
+                if (string.IsNullOrEmpty(r.text)) continue;
+                r.ForceMeshUpdate();
                 // 文字自己的範圍，八個角換算到石面座標
-                var lb = r.localBounds;
+                var lb = r.textBounds;
+                if (lb.size.sqrMagnitude < 1e-8f) continue;
                 for (int i = 0; i < 8; i++)
                 {
                     Vector3 corner = lb.center + Vector3.Scale(lb.extents, new Vector3((i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -1 : 1, (i & 4) == 0 ? -1 : 1));

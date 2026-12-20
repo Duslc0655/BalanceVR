@@ -6,7 +6,8 @@ namespace ForestLantern
 {
     /// <summary>
     /// 大廳桌上的硬幣：按住握把鍵拿起、放開會掉（有物理），丟進招財貓前的投錢箱就開始遊戲。
-    /// 掉在地上一下子就回到桌上。電腦測試（沒戴頭顯）按 G 會自動把一枚硬幣投進去。
+    /// 一定要玩家自己放手讓硬幣掉進去才算（拿在手上碰到投錢箱不算）。掉了就留在地上，可以再撿起來。
+    /// 電腦測試（沒戴頭顯）：滑鼠左鍵（或 G）把最近的硬幣拿到眼前，走到投錢箱上面再按一次放手。
     /// </summary>
     public class Coin : MonoBehaviour
     {
@@ -30,9 +31,8 @@ namespace ForestLantern
         Quaternion restRot;
         Rigidbody body;
         Collider col;
-        // 電腦測試：自動飛進錢箱
-        float flyT = -1f;
-        Vector3 flyFrom;
+        /// <summary>電腦測試時「拿在眼前」用的手編號。</summary>
+        const int PcHand = 2;
 
         void Awake()
         {
@@ -41,7 +41,7 @@ namespace ForestLantern
             body = gameObject.AddComponent<Rigidbody>();
             body.mass = 0.02f;
             body.interpolation = RigidbodyInterpolation.Interpolate;
-            body.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
+            body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;   // 硬幣很薄，用連續碰撞才不會穿過地面
             body.isKinematic = true;
             col = GetComponent<Collider>();
             if (col != null) col.enabled = false;
@@ -50,15 +50,33 @@ namespace ForestLantern
                 gripLeft = new InputAction("CoinGripLeft", InputActionType.Button, "<XRController>{LeftHand}/{GripButton}");
                 gripRight = new InputAction("CoinGripRight", InputActionType.Button, "<XRController>{RightHand}/{GripButton}");
                 pcInsert = new InputAction("CoinPc", InputActionType.Button, "<Keyboard>/g");
+                pcInsert.AddBinding("<Mouse>/leftButton");   // 電腦測試：滑鼠左鍵拿起／放手
             }
             gripLeft.Enable(); gripRight.Enable(); pcInsert.Enable();
+            IgnorePlayerOnCoinFloor();
         }
+
+        static bool floorIgnored;
+
+        /// <summary>廣場的硬幣地板只給硬幣用：玩家（CharacterController）不跟它碰撞，走路不會被頂起來。</summary>
+        static void IgnorePlayerOnCoinFloor()
+        {
+            if (floorIgnored) return;
+            floorIgnored = true;
+            var floors = new List<Collider>();
+            foreach (var c in FindObjectsByType<BoxCollider>(FindObjectsSortMode.None))
+                if (c.name == "PlazaFloor") floors.Add(c);
+            foreach (var cc in FindObjectsByType<CharacterController>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+                foreach (var f in floors) Physics.IgnoreCollision(cc, f, true);
+        }
+
+        void OnDestroy() { floorIgnored = false; }
 
         void OnEnable() { if (!all.Contains(this)) all.Add(this); }
         void OnDisable()
         {
             all.Remove(this);
-            if (heldBy >= 0) CandleHand.ExternalGrip[heldBy] = false;
+            if (heldBy >= 0 && heldBy < 2) CandleHand.ExternalGrip[heldBy] = false;
         }
 
         static void ProcessInput(SidePosture posture)
@@ -70,9 +88,20 @@ namespace ForestLantern
 
             if (!SidePosture.HeadsetActive)
             {
-                if (pcInsert.WasPressedThisFrame() && lobby != null && lobby.box != null)
-                    foreach (var c in all)
-                        if (!c.Held && !c.falling && c.flyT < 0f) { c.FlyIntoBox(); break; }
+                if (!pcInsert.WasPressedThisFrame()) return;
+                Coin pcHeld = null;
+                foreach (var c in all) if (c.heldBy == PcHand) pcHeld = c;
+                if (pcHeld != null) { pcHeld.Release(); return; }
+                var cam = Camera.main;
+                if (cam == null) return;
+                Coin near = null; float nearD = 3f;   // 3 公尺內最近的一枚
+                foreach (var c in all)
+                {
+                    if (c.Held || c.offered) continue;
+                    float d = Vector3.Distance(cam.transform.position, c.transform.position);
+                    if (d < nearD) { near = c; nearD = d; }
+                }
+                if (near != null) near.Grab(PcHand);
                 return;
             }
             for (int i = 0; i < 2; i++)
@@ -86,7 +115,7 @@ namespace ForestLantern
                 Coin best = null; float bestD = float.MaxValue;
                 foreach (var c in all)
                 {
-                    if (c.Held || c.flyT >= 0f) continue;
+                    if (c.Held || c.offered) continue;
                     float d = Vector3.Distance(hp, c.transform.position);
                     if (d < c.grabRadius && d < bestD) { best = c; bestD = d; }
                 }
@@ -101,6 +130,7 @@ namespace ForestLantern
             EverGrabbed = true;
             falling = false;
             landedTimer = -1f;
+            if (hand == PcHand) return;
             CandleHand.ExternalGrip[hand] = true;
             Haptics.Pulse(hand == 0 ? UnityEngine.XR.XRNode.LeftHand : UnityEngine.XR.XRNode.RightHand, 0.2f, 0.05f);
         }
@@ -108,7 +138,7 @@ namespace ForestLantern
         void Release()
         {
             if (heldBy < 0) return;
-            CandleHand.ExternalGrip[heldBy] = false;
+            if (heldBy < 2) CandleHand.ExternalGrip[heldBy] = false;
             heldBy = -1;
             falling = true;
             if (col != null) col.enabled = true;
@@ -124,33 +154,22 @@ namespace ForestLantern
             if (col != null) col.enabled = false;
         }
 
-        void FlyIntoBox()
-        {
-            Freeze();
-            flyT = 0f;
-            flyFrom = transform.position;
-        }
-
         void Update()
         {
             ProcessInput(posture);
             if (offered) return;
 
-            if (flyT >= 0f)
+            if (heldBy == PcHand)
             {
-                var box = LobbyGame.Instance != null ? LobbyGame.Instance.box : null;
-                if (box == null) { flyT = -1f; return; }
-                flyT = Mathf.Min(1f, flyT + Time.deltaTime / 0.9f);
-                Vector3 to = box.bounds.center;
-                Vector3 p = Vector3.Lerp(flyFrom, to, flyT);
-                p.y += Mathf.Sin(flyT * Mathf.PI) * 0.5f;
-                transform.position = p;
-                transform.Rotate(0f, 0f, 720f * Time.deltaTime, Space.Self);
-                if (flyT >= 1f) Offer();
-                return;
+                // 電腦測試：硬幣拿在眼前下方，看哪裡就跟到哪裡
+                var cam = Camera.main;
+                if (cam != null)
+                {
+                    Transform h = cam.transform;
+                    transform.SetPositionAndRotation(h.position + h.forward * 0.45f - Vector3.up * 0.12f, Quaternion.LookRotation(h.forward) * Quaternion.Euler(90f, 0f, 0f));
+                }
             }
-
-            if (heldBy >= 0 && posture != null)
+            else if (heldBy >= 0 && posture != null)
             {
                 var s = (SidePosture.Side)heldBy;
                 Quaternion r = posture.HandRot(s);
@@ -159,18 +178,20 @@ namespace ForestLantern
             }
 
             Vector3 pos = transform.position;
-            // 拿在手上直接放進投入口，或丟進去都算
+            // 一定要放手讓硬幣掉進去才算（拿在手上碰到不算）
             var lb = LobbyGame.Instance != null ? LobbyGame.Instance.box : null;
-            if ((heldBy >= 0 || falling) && lb != null && lb.bounds.Contains(pos)) { Offer(); return; }
+            if (falling && lb != null && lb.bounds.Contains(pos)) { Offer(); return; }
             if (Time.deltaTime > 0f) lastVel = Vector3.Lerp(lastVel, (pos - lastPos) / Time.deltaTime, 0.5f);
             lastPos = pos;
 
-            // 掉到地上（或桌子以外的地方停住）→ 回到桌上
+            // 掉下去就留在原地（地上或桌上），玩家可以再撿起來；只有掉出世界才回到桌上
             if (falling)
             {
-                if (pos.y < restPos.y - 0.25f || body.linearVelocity.sqrMagnitude < 0.0004f)
+                if (body.linearVelocity.sqrMagnitude < 0.0004f)
                     landedTimer = landedTimer < 0f ? 0f : landedTimer + Time.deltaTime;
-                if (landedTimer > returnDelay || pos.y < -2f) ReturnToTable();
+                else landedTimer = -1f;
+                if (landedTimer > 0.5f) { falling = false; landedTimer = -1f; }   // 停住了，不再算「正在掉」
+                if (pos.y < -2f) ReturnToTable();
             }
         }
 
@@ -186,16 +207,17 @@ namespace ForestLantern
         void OnTriggerEnter(Collider other)
         {
             if (offered || other.GetComponent<OfferingBox>() == null) return;
-            if (!falling && heldBy < 0) return;
+            if (!falling) return;
             Offer();
         }
 
-        /// <summary>硬幣進了錢箱：消失，通知大廳開始遊戲。</summary>
+        /// <summary>硬幣進了投錢箱：消失，通知大廳開始遊戲。</summary>
         void Offer()
         {
             if (offered) return;
             offered = true;
-            if (heldBy >= 0) { CandleHand.ExternalGrip[heldBy] = false; heldBy = -1; }
+            if (heldBy >= 0 && heldBy < 2) CandleHand.ExternalGrip[heldBy] = false;
+            heldBy = -1;
             Freeze();
             foreach (var r in GetComponentsInChildren<Renderer>()) r.enabled = false;
             if (LobbyGame.Instance != null) LobbyGame.Instance.OnCoinOffered();

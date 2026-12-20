@@ -29,6 +29,11 @@ namespace ForestLantern
         [Tooltip("龍身擺動幅度（公尺）")]
         public float waveAmplitude = 0.035f;
 
+        [Header("召喚：靈魂出竅 → 飛到參道 → 縮成光球 → 變成實體")]
+        [Tooltip("靈魂分身的材質（ForestLantern/Ghost）。沒有就直接從石像跳出來")]
+        public Material ghostMaterial;
+        public float ghostRise = 0.9f, ghostFly = 1.5f, ghostShrink = 0.45f;
+
         public bool IsAwake { get; private set; }
 
         Vector3 scale, home;
@@ -68,6 +73,7 @@ namespace ForestLantern
         public void ResetCompanion()
         {
             Remember();
+            KillGhost();
             IsAwake = false; gathered = false; appear = hop = -1f; velocity = Vector3.zero;
             transform.SetPositionAndRotation(home, homeRot);
             transform.localScale = scale;
@@ -82,7 +88,165 @@ namespace ForestLantern
             transform.position = spawn;
             transform.localScale = Vector3.zero;
             gameObject.SetActive(true);
+            if (ghostMaterial != null) StartGhost(spawn);
         }
+
+        // ---------- 靈魂分身
+        Transform ghost;
+        readonly List<Transform> echoes = new List<Transform>();
+        readonly List<Renderer> ghostRenderers = new List<Renderer>();
+        readonly List<Vector3> echoTrail = new List<Vector3>();
+        float ghostT = -1f;
+        Vector3 g0, g1, g2, g3;
+        MaterialPropertyBlock ghostMpb;
+        AudioSource ghostAudio;
+
+        float GhostTotal => ghostRise + ghostFly + ghostShrink;
+
+        Transform MakeGhostCopy(string name)
+        {
+            // 先複製到一個關著的容器裡，腳本、燈、粒子都不會先跑起來
+            var holder = new GameObject("GhostHolder");
+            holder.SetActive(false);
+            var copy = Instantiate(gameObject, holder.transform);
+            copy.name = name;
+            // 只留模型：拿掉燈、粒子（整個子物件），再拿掉腳本和碰撞
+            foreach (var l in copy.GetComponentsInChildren<Light>(true)) if (l.gameObject != copy) DestroyImmediate(l.gameObject);
+            foreach (var ps in copy.GetComponentsInChildren<ParticleSystem>(true)) if (ps != null && ps.gameObject != copy) DestroyImmediate(ps.gameObject);
+            foreach (var mb in copy.GetComponentsInChildren<MonoBehaviour>(true)) DestroyImmediate(mb);
+            foreach (var c in copy.GetComponentsInChildren<Collider>(true)) DestroyImmediate(c);
+            foreach (var r in copy.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                if (r.name.Contains("Halo")) { r.enabled = false; continue; }
+                var mats = new Material[r.sharedMaterials.Length];
+                for (int i = 0; i < mats.Length; i++) mats[i] = ghostMaterial;
+                r.sharedMaterials = mats;
+                r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                ghostRenderers.Add(r);
+            }
+            copy.transform.SetParent(null, false);
+            copy.transform.SetPositionAndRotation(transform.position, transform.rotation);
+            copy.transform.localScale = Vector3.zero;
+            Destroy(holder);
+            copy.SetActive(true);
+            return copy.transform;
+        }
+
+        void StartGhost(Vector3 spawn)
+        {
+            KillGhost();
+            ghost = MakeGhostCopy(name + "_Spirit");
+            for (int i = 0; i < 3; i++) echoes.Add(MakeGhostCopy(name + "_Echo" + i));
+            // 路徑：從石像頭上往上飄 → 繞到參道上空 → 落到落點上方
+            Vector3 side = Vector3.Cross(Vector3.up, (hopTo - spawn).normalized);
+            g0 = spawn;
+            g1 = spawn + Vector3.up * 0.8f;
+            g2 = g1 + side * 0.9f + (hopTo - spawn) * 0.4f + Vector3.up * 0.35f;
+            g3 = hopTo + Vector3.up * 0.55f;
+            ghostT = 0f;
+            echoTrail.Clear();
+            transform.localScale = Vector3.zero;
+            transform.position = g3;
+            appear = -1f;   // 實體等靈魂到了才出現
+            foreach (var l in GetComponentsInChildren<Light>()) l.enabled = false;
+            if (ghostAudio == null)
+            {
+                ghostAudio = gameObject.AddComponent<AudioSource>();
+                ghostAudio.playOnAwake = false; ghostAudio.spatialBlend = 0.7f; ghostAudio.volume = 0.5f;
+            }
+            ghostAudio.PlayOneShot(LanternGame.Chime(new[] { 392f, 523.3f, 659.3f, 784f }, 0.22f));
+        }
+
+        void KillGhost()
+        {
+            if (ghost != null) Destroy(ghost.gameObject);
+            foreach (var e in echoes) if (e != null) Destroy(e.gameObject);
+            ghost = null; echoes.Clear(); ghostRenderers.Clear(); ghostT = -1f;
+        }
+
+        static Vector3 Bezier(Vector3 a, Vector3 b, Vector3 c, Vector3 d, float t)
+        {
+            float u = 1f - t;
+            return u * u * u * a + 3f * u * u * t * b + 3f * u * t * t * c + t * t * t * d;
+        }
+
+        void SetGhostAlpha(Transform root, float a)
+        {
+            if (ghostMpb == null) ghostMpb = new MaterialPropertyBlock();
+            ghostMpb.SetFloat("_Alpha", a);
+            foreach (var r in ghostRenderers)
+                if (r != null && r.transform.IsChildOf(root)) r.SetPropertyBlock(ghostMpb);
+        }
+
+        /// <summary>回傳 true = 靈魂還在飛，這一格不做其他事。</summary>
+        bool UpdateGhost(float dt)
+        {
+            if (ghostT < 0f || ghost == null) return false;
+            ghostT += dt;
+            float rise = ghostRise, fly = ghostFly, shrink = ghostShrink;
+            Vector3 p; float s, a;
+            if (ghostT < rise)
+            {
+                // 1. 從石像裡浮出來（半透明，慢慢變大變亮）
+                float k = ghostT / rise; float e = k * k * (3f - 2f * k);
+                p = Vector3.Lerp(g0, g1, e);
+                s = Mathf.Lerp(0.6f, 1.15f, e); a = Mathf.Lerp(0f, 0.9f, k);
+            }
+            else if (ghostT < rise + fly)
+            {
+                // 2. 繞一圈飛到參道上空，後面拖著殘影
+                float k = (ghostT - rise) / fly; float e = k * k * (3f - 2f * k);
+                p = Bezier(g1, g2, g2 + (g3 - g1) * 0.3f, g3, e);
+                p.y += Mathf.Sin(k * Mathf.PI * 2f) * 0.08f;
+                s = 1.15f; a = 0.9f;
+            }
+            else if (ghostT < rise + fly + shrink)
+            {
+                // 3. 縮成一顆光球，越來越亮
+                float k = (ghostT - rise - fly) / shrink;
+                p = g3; s = Mathf.Lerp(1.15f, 0.12f, k * k); a = Mathf.Lerp(0.9f, 2f, k);
+            }
+            else
+            {
+                // 4. 爆開：實體神獸出現，跳一下落到參道
+                Vector3 at = g3;
+                KillGhost();
+                transform.position = at;
+                hopFrom = at;
+                appear = 0f;
+                foreach (var l in GetComponentsInChildren<Light>()) l.enabled = true;
+                if (ghostAudio != null) ghostAudio.PlayOneShot(LanternGame.Chime(new[] { 784f, 1046.5f, 1318.5f }, 0.14f));
+                foreach (var ps in GetComponentsInChildren<ParticleSystem>()) ps.Emit(25);
+                return false;
+            }
+
+            ghost.position = p;
+            Vector3 dir = p - (echoTrail.Count > 0 ? echoTrail[echoTrail.Count - 1] : p);
+            dir.y = 0f;
+            if (dir.sqrMagnitude > 1e-6f) ghost.rotation = Quaternion.Slerp(ghost.rotation, Quaternion.LookRotation(dir.normalized), 1f - Mathf.Exp(-8f * dt));
+            else if (head != null) { Vector3 h = head.position - p; h.y = 0f; if (h.sqrMagnitude > 1e-4f) ghost.rotation = Quaternion.Slerp(ghost.rotation, Quaternion.LookRotation(h), 1f - Mathf.Exp(-3f * dt)); }
+            ghost.localScale = scale * s;
+            SetGhostAlpha(ghost, a);
+
+            // 殘影：沿路徑往後延遲幾格，越後面越淡
+            echoTrail.Add(p);
+            if (echoTrail.Count > 40) echoTrail.RemoveAt(0);
+            bool flying = ghostT >= rise && ghostT < rise + fly;
+            for (int i = 0; i < echoes.Count; i++)
+            {
+                var e = echoes[i];
+                int back = (i + 1) * 5;
+                int idx = Mathf.Max(0, echoTrail.Count - 1 - back);
+                e.position = echoTrail[idx];
+                e.rotation = ghost.rotation;
+                e.localScale = scale * s * (1f - 0.08f * (i + 1));
+                SetGhostAlpha(e, flying ? a * (0.45f - 0.12f * i) : 0f);
+            }
+            return true;
+        }
+
+        void OnDisable() { if (ghostT >= 0f) KillGhost(); }
+        void OnDestroy() => KillGhost();
 
         /// <summary>結算時走到終點燈籠旁邊坐好。</summary>
         static readonly System.Collections.Generic.List<BoxCollider> blockers = new System.Collections.Generic.List<BoxCollider>();
@@ -135,6 +299,7 @@ namespace ForestLantern
             if (!IsAwake) return;
             if (head == null && Camera.main != null) head = Camera.main.transform;
             float dt = Time.deltaTime;
+            if (UpdateGhost(dt)) return;
 
             // 1. 在石像頭上冒出來
             if (appear >= 0f && appear < 1f)

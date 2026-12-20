@@ -1,12 +1,14 @@
+using TMPro;
 using Unity.XR.CoreUtils;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using UnityEngine.Video;
 
 namespace ForestLantern
 {
     /// <summary>
     /// 開始大廳：巨大石板上寫遊戲簡介，前面坐著招財貓。
-    /// 從桌上拿一枚硬幣投進招財貓前的錢箱，就進入第一關。
+    /// 從桌上拿一枚硬幣投進招財貓前的投錢箱，就進入第一關。
     /// </summary>
     public class LobbyGame : MonoBehaviour
     {
@@ -16,12 +18,16 @@ namespace ForestLantern
         public string firstLevel = "Level1_Sando";
         [Tooltip("投入後等幾秒再進關卡（看招財貓開心一下）")]
         public float startDelay = 2.4f;
+        [Header("過場：投幣 → 穿越千本鳥居 → 第一關")]
+        public VideoClip coinCinematic;
+        [Tooltip("投幣後先看招財貓開心幾秒，再開始過場")]
+        public float cinematicDelay = 1.2f;
         public XROrigin origin;
         public BoxCollider box;
         public Beckon beckon;
         public ParticleSystem sparkles;
         [Header("石板上的字（執行時換成中文字型並放大塞滿石面）")]
-        public TextMesh[] texts = new TextMesh[0];
+        public TMP_Text[] texts = new TMP_Text[0];
         public Transform textBlock;
         public Vector2 textArea = new Vector2(3.2f, 3.6f);
         [Tooltip("電腦（鍵鼠模擬器）測試時的眼睛高度（公尺）")]
@@ -31,6 +37,9 @@ namespace ForestLantern
         float startTimer;
         AudioSource audioSource;
         int fitFrames;
+        Cinematic cinematic;
+        AsyncOperation loading;
+        bool cinematicStarted;
 
         void Awake()
         {
@@ -45,8 +54,10 @@ namespace ForestLantern
 
         void Start()
         {
-            var font = Font.CreateDynamicFontFromOSFont(new[] { "Microsoft JhengHei", "Microsoft YaHei", "Noto Sans CJK TC", "Noto Sans CJK SC", "Noto Sans CJK JP", "PingFang TC", "Arial" }, 64);
-            foreach (var t in texts) TextDepth.Apply(t, font);
+            if (coinCinematic != null && origin != null && origin.Camera != null)
+                cinematic = Cinematic.Prepare(coinCinematic, origin.Camera);
+            for (int i = 0; i < texts.Length; i++)
+                ForestFonts.Apply(texts[i], ForestFonts.Story, 0.08f, i == 0 ? new Color(0.92f, 0.92f, 0.95f, 0.45f) : new Color(0.2f, 0.1f, 0.05f, 0.7f));
         }
 
         void Update()
@@ -58,11 +69,26 @@ namespace ForestLantern
             if (Started)
             {
                 startTimer += Time.deltaTime;
-                if (startTimer >= startDelay) SceneManager.LoadScene(firstLevel);
+                if (cinematic == null)
+                {
+                    if (startTimer >= startDelay) SceneManager.LoadScene(firstLevel);
+                }
+                else if (!cinematicStarted && startTimer >= cinematicDelay)
+                {
+                    cinematicStarted = true;
+                    // 過場播放時先在背景載入第一關，播完直接切過去
+                    loading = SceneManager.LoadSceneAsync(firstLevel);
+                    if (loading != null) loading.allowSceneActivation = false;
+                    cinematic.Play(() =>
+                    {
+                        if (loading != null) loading.allowSceneActivation = true;
+                        else SceneManager.LoadScene(firstLevel);
+                    });
+                }
             }
         }
 
-        /// <summary>硬幣投進錢箱：招財貓用力招手、撒金光，然後進第一關。</summary>
+        /// <summary>硬幣投進投錢箱：招財貓用力招手、撒金光，播穿越過場，然後進第一關。</summary>
         public void OnCoinOffered()
         {
             if (Started) return;

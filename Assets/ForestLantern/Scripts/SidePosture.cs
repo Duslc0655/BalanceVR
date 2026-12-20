@@ -92,6 +92,7 @@ namespace ForestLantern
         readonly Kind[] armKind = new Kind[2];
         float eyeRef = float.NegativeInfinity;
         float baseShoulderL, baseShoulderR;
+        float mouseOffL, mouseOffR;   // 電腦測試：滾輪調出來的手高度偏移（公尺）
         bool shoulderBase;
         /// <summary>目前用來算目標高度的站姿眼睛高度（XR Origin 座標）。</summary>
         public float StandingEye => eyeRef;
@@ -260,6 +261,24 @@ namespace ForestLantern
                 if (kb.f5Key.isPressed) kBend = bendThreshold * 1.6f;
                 if (kb.f8Key.isPressed) kShrugL = 1.6f;
                 if (kb.f9Key.isPressed) kShrugR = 1.6f;
+
+                // 滑鼠測試：滾輪調兩手高度（按住 Shift 只動左手、Ctrl 只動右手），滑鼠中鍵兩手回到剛好的高度
+                var mouse = Mouse.current;
+                if (mouse != null)
+                {
+                    float wheel = mouse.scroll.ReadValue().y;
+                    if (Mathf.Abs(wheel) > 0.01f)
+                    {
+                        float step = Mathf.Sign(wheel) * 0.025f;
+                        bool onlyL = kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed;
+                        bool onlyR = kb.leftCtrlKey.isPressed || kb.rightCtrlKey.isPressed;
+                        if (!onlyR) mouseOffL = Mathf.Clamp(mouseOffL + step, -0.4f, 0.4f);
+                        if (!onlyL) mouseOffR = Mathf.Clamp(mouseOffR + step, -0.4f, 0.4f);
+                    }
+                    if (mouse.middleButton.wasPressedThisFrame) mouseOffL = mouseOffR = 0f;
+                }
+                kLowL += mouseOffL;
+                kLowR += mouseOffR;
                 SimulatingKey = Mathf.Abs(kLowL) + Mathf.Abs(kLowR) + Mathf.Abs(kLean) + kBend + kShrugL + kShrugR > 0f;
             }
 
